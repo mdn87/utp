@@ -584,6 +584,19 @@ test("Idea 2: partial save, radio-overwrite guard, strict-clarify on approvals, 
     assert.match(previewHtml, /Hide until tomorrow/);
     assert.equal((await as("wait", { id: c1.id })).code, EXIT.WAITING);
 
+    // A preview must not read as a finished save. It says nothing is saved, sits above the review
+    // context and every card, and carries its own save button, so the person need not scroll to save.
+    assert.doesNotMatch(page.html, /Nothing is saved yet/);
+    assert.match(page.html, /<title>Review · UTP<\/title>/);
+    assert.match(previewHtml, /<title>Not saved yet · UTP<\/title>/);
+    assert.match(previewHtml, /<strong>Nothing is saved yet\.<\/strong>/);
+    const planAt = previewHtml.indexOf('<section class="combined-summary"');
+    const formAt = previewHtml.indexOf('<form method="post" id="review-form">');
+    assert.ok(planAt > 0 && formAt > 0 && planAt < formAt, "the plan check comes before the review form");
+    assert.ok(planAt < previewHtml.indexOf("<article"), "the plan check comes before the first card");
+    assert.match(previewHtml,
+      /<section class="combined-summary"[\s\S]*?<button type="submit" form="review-form">Confirm and save<\/button>[\s\S]*?<\/section>/);
+
     // Real save: card 1 answered + note, card 2 auto-skipped by skip_if, card 3 routed to needs_clarification (NO grant!), card 4 hidden.
     const saveRes = await page.post({
       "choice-0": "b",
