@@ -432,18 +432,24 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
   const countText = noticeCount > 0 && questionCount > 0
     ? `${questionCount} ${questionCount === 1 ? "decision" : "decisions"} · ${noticeCount} ${noticeCount === 1 ? "notice" : "notices"}`
     : `${review.items.length} ${review.items.length === 1 ? "request" : "requests"}`;
+  // A preview saves nothing. It is shown above everything else, says so first, and carries its own
+  // save button, because a summary at the top with the save button below every card read as a finished save.
   const previewBlock = opts.previewLines?.length
-    ? `<section class="combined-summary" role="status"><h3>Combined plan check</h3><ul>${opts.previewLines.map((l) => `<li>${escapeText(l)}</li>`).join("")}</ul></section>`
+    ? `<section class="combined-summary" role="status"><h3>Combined plan check</h3>
+      <p class="error"><strong>Nothing is saved yet.</strong> This is what your answers will do. Press Confirm and save to record them.</p>
+      <ul>${opts.previewLines.map((l) => `<li>${escapeText(l)}</li>`).join("")}</ul>
+      <div class="form-actions"><button type="submit" form="review-form">Confirm and save</button></div></section>`
     : "";
   const statusBanner = opts.statusMessage ? `<p role="status">${escapeText(opts.statusMessage)}</p>` : "";
   const videoScript = reviewHasVideoComparison(review) ? `<script>${playComparisons}</script>` : "";
-  return page("Review", `<h1>Review</h1><p class="count">${countText}</p>
+  return page(previewBlock ? "Not saved yet" : "Review", `<h1>Review</h1><p class="count">${countText}</p>
+    ${previewBlock}
     ${review.pinContext ? pinForm(review.pinContext.returnTo) : ""}${pinnedDecisionsHtml(review.pinContext)}
     ${review.sourceHistoryPath ? `<p><a href="${escapeText(review.sourceHistoryPath)}">View source review</a></p>` : ""}
     ${contextHtml(review.follow_up && review.intent ? { ...review, intent: { ...review.intent, already_done: undefined } } : review)}
     ${statusBanner}${message ? `<p role="alert" class="error">${escapeText(message)}</p>` : ""}
-    <form method="post"><input type="hidden" name="presentation" value="${escapeText(token)}">
-    ${defaults.join("")}${previewBlock}${cards.join("")}
+    <form method="post" id="review-form"><input type="hidden" name="presentation" value="${escapeText(token)}">
+    ${defaults.join("")}${cards.join("")}
     <div class="form-actions">
       <button type="submit" name="preview" value="1" class="button-secondary">Check combined plan</button>
       <button type="submit">${opts.previewLines?.length ? "Confirm and save" : "Save answers"}</button>
