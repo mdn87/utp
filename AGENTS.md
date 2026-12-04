@@ -10,10 +10,11 @@ repository: Claude Code, Codex, Antigravity, or another.
 Phase 1 (the lifecycle on the shared service, the seven everyday request
 kinds, the default policy, and the batch review page) and the phase 2 rich
 review (side-by-side blind comparisons and native question dialogs) are
-built and tested. Neither phase is closed. Phase 1 waits for the reviewer's
-clarity ratings on question cards from ordinary work. Phase 2 still needs a
-real blind ballot, a real manual handoff, the move of the existing
-comparison workflows to UTP, and a renderer check on every channel.
+built and tested. Phase 1 remains open for clarity feedback from ordinary
+reviews. A real four-card blind comparison was answered and sealed, and the
+three existing comparison workflows now use the shared page. The playback
+handoff was cancelled before a device observation. Phase 2 remains open for
+a real manual handoff and conformance checks across all available channels.
 Phase 3 has started: the `revisit` card, which asks the person to keep,
 amend, or reverse a logged decision whose basis has changed, is built and
 tested. The retro, template versions, and the metrics report are not built.

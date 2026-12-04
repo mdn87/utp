@@ -956,7 +956,7 @@
       "projectId": "utp",
       "title": "Support blind comparisons and the chosen migration",
       "summary": "Hide authors and recommendations until a ballot is saved. Refuse identical candidates and changed second ballots. Move existing workflows to UTP in phase 2.",
-      "stage": "active",
+      "stage": "done",
       "sequence": 270,
       "prereqs": [
         "utp:review:comparisons",
@@ -967,7 +967,7 @@
       "confidence": "reported",
       "timestamps": {
         "createdAt": "2026-11-22T18:15:46Z",
-        "updatedAt": "2026-11-26T05:51:12.596Z"
+        "updatedAt": "2026-12-04T05:14:25Z"
       },
       "evidence": [
         {
@@ -999,6 +999,12 @@
           "at": "2026-11-26T05:51:12.596Z",
           "kind": "note",
           "message": "The live pilot preserves both films, eight earlier cuts, usability and the workflow choice. The source validator accepted both ballot orders. The reviewer has yet to vote."
+        },
+        {
+          "entryId": "frozen-workflows-landed",
+          "at": "2026-12-04T05:14:25Z",
+          "kind": "stage-change",
+          "message": "Four verified answers sealed a real ballot. All three existing workflows now use the shared page. Their original validators accepted the disposable test ballots."
         }
       ]
     },
@@ -1027,7 +1033,7 @@
       "confidence": "reported",
       "timestamps": {
         "createdAt": "2026-11-22T18:15:46Z",
-        "updatedAt": "2026-11-26T06:22:50Z"
+        "updatedAt": "2026-12-04T05:14:25Z"
       },
       "evidence": [
         {
@@ -1071,6 +1077,12 @@
           "at": "2026-11-26T06:22:50Z",
           "kind": "note",
           "message": "The service recorded withdrawal of the playback check. The task and request counts meet their targets. The remaining clarity measure can use voluntary feedback on a normal review."
+        },
+        {
+          "entryId": "field-clarity-sample",
+          "at": "2026-12-04T05:14:25Z",
+          "kind": "note",
+          "message": "None of 13 field-sample questions received voluntary clarity feedback. The withdrawn playback check supplied no observation. Clarity remains open for ordinary reviews."
         }
       ]
     },
@@ -1427,7 +1439,7 @@
       "projectId": "utp",
       "title": "Verify rich review with real judgments and handoffs",
       "summary": "Run a real blind comparison and a real manual handoff, then verify renderer conformance for every available channel and each delivered kind.",
-      "stage": "planned",
+      "stage": "active",
       "sequence": 310,
       "prereqs": [
         "utp:rich:blind",
@@ -1438,7 +1450,7 @@
       "confidence": "reported",
       "timestamps": {
         "createdAt": "2026-11-22T18:15:46Z",
-        "updatedAt": "2026-11-26T05:51:12.596Z"
+        "updatedAt": "2026-12-04T05:14:25Z"
       },
       "evidence": [
         {
@@ -1452,6 +1464,12 @@
           "at": "2026-11-26T05:51:12.596Z",
           "kind": "note",
           "message": "Both films played in Chromium and native Mac WebKit. All three agent adapters chose the appropriate fallback. The ballot and device observation await the reviewer."
+        },
+        {
+          "entryId": "rich-field-ballot-confirmed",
+          "at": "2026-12-04T05:14:25Z",
+          "kind": "stage-change",
+          "message": "The real ballot was sealed. The separate playback handoff was cancelled without a device observation. A real manual handoff and full renderer conformance remain open."
         }
       ]
     },
