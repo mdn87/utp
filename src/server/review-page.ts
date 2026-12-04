@@ -7,17 +7,20 @@ import { EXIT, type Actor, type ClarificationRequest, type Disposition, type OpR
 import { cardHasAuthorization, comparisonScriptHash, editReviewHtml, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
 import { linkKey, ReviewLinks, token } from "./review-links.js";
 import { acceptanceDraftHash, acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
-import { sendCardAttachment, sendGoalAttachment } from "./attachments.js";
+import { sendArtifact, sendCardAttachment, sendGoalAttachment } from "./attachments.js";
+import { artifactHash, artifactScript } from "./artifact-html.js";
 import type { Service } from "./service.js";
 
-const reviewPath = /^\/review\/([A-Za-z0-9_-]{32})(?:\/evidence\/(R-[A-Za-z0-9-]+)@([1-9]\d*)\/(\d{1,5})(?:\/(\d{1,5}))?)?$/;
+const reviewPath = /^\/review\/([A-Za-z0-9_-]{32})(?:\/evidence\/(R-[A-Za-z0-9-]+)@([1-9]\d*)\/(artifact|\d{1,5})(?:\/(\d{1,5}))?)?$/;
 export const answerable = (status: string): boolean => ["queued", "presented", "default_claimed"].includes(status);
 
 export function sendHtml(response: ServerResponse, code: number, html: string, cookie?: string, allowVideoScript = false): void {
-  const hashes = [allowVideoScript ? comparisonScriptHash : "", html.includes(acceptanceDraftTag) ? acceptanceDraftHash : ""]
+  const hasArtifact = html.includes(artifactScript);
+  const hashes = [allowVideoScript ? comparisonScriptHash : "", html.includes(acceptanceDraftTag) ? acceptanceDraftHash : "", hasArtifact ? artifactHash : ""]
     .filter(Boolean).map(hash => `'sha256-${hash}'`);
   const originalMedia = html.includes('<section class="attachment-comparison compare"');
   const csp = ["default-src 'none'", "style-src 'unsafe-inline'", originalMedia ? "img-src data: 'self'" : "img-src data:",
+    ...(hasArtifact ? ["frame-src 'self'"] : []),
     ...(originalMedia ? ["media-src data: 'self'"] : allowVideoScript ? ["media-src data:"] : []),
     ...(hashes.length ? [`script-src ${hashes.join(" ")}`] : []), "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'"].join("; ");
   response.writeHead(code, {
@@ -277,6 +280,10 @@ export class ReviewPages {
         return sendHtml(response, 409, page("Review changed", "<h1>Open the current review to see its evidence.</h1>"));
       }
       const card = cards.find(item => item?.id === route[2] && item?.revision === Number(route[3]));
+      if (route[4] === "artifact") {
+        if (route[5] !== undefined) return denied();
+        return sendArtifact(response, this.service.storesDir, entry.project, card, request.headers["sec-fetch-dest"] === "iframe");
+      }
       if (route[5] === undefined) return sendCardAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]));
       return sendGoalAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]), Number(route[5]));
     }

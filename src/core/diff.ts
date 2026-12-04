@@ -117,6 +117,13 @@ export function computeRevisionDiff(previous: RevisionSnapshot, current: Revisio
 
   const changes: string[] = [];
   const unchanged: string[] = [];
+  const oldArtifact = previous.body.artifact;
+  const newArtifact = current.body.artifact;
+  if (oldArtifact?.source !== newArtifact?.source || oldArtifact?.revision !== newArtifact?.revision
+      || oldArtifact?.format !== newArtifact?.format || oldArtifact?.title !== newArtifact?.title
+      || oldArtifact?.generated_at !== newArtifact?.generated_at || oldArtifact?.use !== newArtifact?.use) {
+    changes.push(newArtifact ? `Supporting ${newArtifact.format} updated: ${newArtifact.title} (${newArtifact.revision}).` : "Supporting artifact removed.");
+  }
 
   if (norm(previous.body.question) !== norm(current.body.question)) {
     changes.push(`Question updated from "${previous.body.question}".`);

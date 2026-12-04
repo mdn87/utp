@@ -5,6 +5,8 @@
 
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { attachmentMediaType, MAX_ATTACHMENT_BYTES } from "../core/attachment.js";
+import { FORMATS, isViewMode, type Format } from "../core/review-artifact.js";
+import { formatGallery } from "../server/artifact-html.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -48,8 +50,9 @@ Requests    new <choose|approve|handoff|clarify|accept|assumptions|notice|judge|
             consider <decision.json>
             decide <decision.json>
             ask <file>
-            stage <batch.json> [--flush]
-            flush [<review-id>] [--intent <intent-or-review.json>]
+            stage <batch.json> [--flush [--view auto|plain|rich]]
+            flush [<review-id>] [--intent <intent-or-review.json>] [--view auto|plain|rich]
+            formats [format] [--file <gallery.html>]
             page <review-id>
             dialog <review-id|request-id> --platform <claude|codex|antigravity> [--tool <name>] [--preselects] [--non-interactive] [--map-response <file>]
             presented <review> [--channel <name>]
@@ -89,6 +92,7 @@ Exit codes: 0 done or answered, 10 still waiting, 11 stale, 12 cancelled, 13 exp
 `;
 
 const OPTIONS = {
+  view: { type: "string" },
   json: { type: "boolean" },
   help: { type: "boolean", short: "h" },
   "op-id": { type: "string" },
@@ -323,8 +327,22 @@ async function main(argv: string[]): Promise<number> {
     return r.code;
   };
   const dataDir = flags.data ?? process.env.UTP_DATA ?? path.join(utpHome(), "data");
+  const delivering = verb === "flush" || (verb === "stage" && flags.flush === true);
+  if (flags.view !== undefined && !delivering) throw new CliError(EXIT.CHECK_FAILED, "Set --view on flush or stage --flush.");
+  const view = flags.view ?? process.env.UTP_REVIEW_VIEW ?? "auto";
+  if (delivering && !isViewMode(view)) throw new CliError(EXIT.CHECK_FAILED, "Choose auto, plain or rich for the review view.");
 
   switch (verb) {
+    case "formats": {
+      const format = rest[0];
+      if (format !== undefined && !Object.hasOwn(FORMATS, format)) throw new CliError(EXIT.OTHER, "Run utp formats to list the available formats.");
+      const formats = format ? { [format]: FORMATS[format as Format] } : FORMATS;
+      if (flags.file) writeFileSync(flags.file, formatGallery(), { flag: "wx" });
+      const gallery = flags.file ? pathToFileURL(path.resolve(flags.file)).href + (format ? "#" + format : "") : undefined;
+      return out({ code: EXIT.OK, formats, ...(gallery ? { gallery } : {}) },
+        Object.entries(formats).map(([name, use]) => `${name}  ${use}`).join("\n")
+        + (gallery ? `\nOpen ${gallery}` : "\nOpen Review formats in the reviewer inbox, or use --file gallery.html for an offline copy."));
+    }
     case "closeout-hook": {
       try {
         const response = closeoutHook(JSON.parse(readFileSync(0, "utf8")));
@@ -429,7 +447,7 @@ async function main(argv: string[]): Promise<number> {
     case "attach": {
       const file = need(rest[0], "an evidence file");
       const name = path.basename(file);
-      if (!attachmentMediaType(name)) throw new CliError(EXIT.CHECK_FAILED, "Use a .txt, .png, .jpg, .jpeg, .webp, .pdf, .mp3, .wav, .mp4 or .zip file.");
+      if (!attachmentMediaType(name)) throw new CliError(EXIT.CHECK_FAILED, "Use a .txt, .html, .png, .jpg, .jpeg, .webp, .pdf, .mp3, .wav, .mp4 or .zip file.");
       const stat = statSync(file, { throwIfNoEntry: false });
       if (!stat?.isFile() || !stat.size || stat.size > MAX_ATTACHMENT_BYTES) throw new CliError(EXIT.CHECK_FAILED, "Choose a readable file between 1 byte and 8 MiB.");
       const { project } = projectFor();
@@ -552,7 +570,7 @@ async function main(argv: string[]): Promise<number> {
         return out({ code: EXIT.OK, review_id: reviewId, items: queued.map(q => `${q.id}@${q.revision}`),
           flushed: false, reversals, warnings }, lines.join("\n"));
       }
-      const flushArgs = { review: reviewId, intent: batch.intent, requests_hash: await draftHash(batch.requests, project) };
+      const flushArgs = { review: reviewId, view, intent: batch.intent, requests_hash: await draftHash(batch.requests, project) };
       const flushed = await call("flush", flushArgs, { project, opId: opId ? `${opId}:flush` : undefined });
       if (flushed.code !== EXIT.OK || !flushed.review_id) return out(flushed);
       const needsVerifiedPage = flushed.route === "conversation" && flushed.needs_verified_channel === true && flushed.chat_provenance === false;
@@ -574,7 +592,7 @@ async function main(argv: string[]): Promise<number> {
     }
     case "flush": {
       const { project } = projectFor();
-      const args: Record<string, unknown> = {};
+      const args: Record<string, unknown> = { view };
       if (rest[0]) args.review = rest[0];
       if (flags.intent !== undefined) {
         const document = readJson(flags.intent, "review intent");
@@ -773,7 +791,7 @@ async function main(argv: string[]): Promise<number> {
         } catch {
           throw new CliError(EXIT.OTHER, `can't read file ${file}`);
         }
-        const leaks = leakKinds(text, denyList);
+        const leaks = leakKinds(text, denyList, /\.html$/i.test(file));
         return leaks.length ? [{ file, leaks }] : [];
       });
       return out({ code: findings.length ? EXIT.CHECK_FAILED : EXIT.OK, findings },

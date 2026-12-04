@@ -60,6 +60,6 @@ export function followUpCard(topic: string, source?: { id: string; body: Request
     ...(source ? { related: [source.id] } : {}),
     ...(b?.tags?.length ? { tags: b.tags } : {}),
     ...(b?.glossary ? { glossary: b.glossary } : {}),
-    ...(reuseChoices ? { summary: b.summary, evidence: b.evidence, previews: b.previews, waivers: b.waivers } : {}),
+    ...(reuseChoices ? { summary: b.summary, evidence: b.evidence, previews: b.previews, artifact: b.artifact, waivers: b.waivers } : {}),
   };
 }

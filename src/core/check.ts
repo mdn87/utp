@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { exposesBlindIdentity, normalizeBlind } from "./blind.js";
+import { validArtifact } from "./review-artifact.js";
 import { KINDS, REVISIT_OUTCOMES, type RequestBody, type ReviewIntent } from "./types.js";
 import { hasDatedEvidence, QUALITY_RULES, qualityWarnings, type SharedContext } from "./quality.js";
 
@@ -61,6 +62,9 @@ export function checkRequest(body: unknown, shared?: SharedContext): CheckFailur
     return out;
   }
   const b = body as Partial<RequestBody>;
+  if (b.artifact !== undefined && (!validArtifact(b.artifact) || b.kind === "judge" || b.sealed_ballot)) {
+    fail("S33-review-artifact", "An optional review artifact needs a format, title, attached HTML source, source revision and UTC generation time. Blind ballots use their anonymous candidates.");
+  }
   if (!KINDS.includes(b.kind as never)) fail("S01-kind", `kind must be one of: ${KINDS.join(", ")}`);
   if (b.kind === "judge") {
     const blind = normalizeBlind(b.blind);

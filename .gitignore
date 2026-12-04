@@ -1,5 +1,6 @@
 # Private evidence: never commit
 private/
+/artifacts/reviews/
 .lugos-wip/
 .roundtable/
 __pycache__/

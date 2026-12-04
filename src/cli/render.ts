@@ -1,6 +1,7 @@
 // Markdown for people: request cards, reviews, and short result summaries.
 
 import { needsEvidencePage } from "../core/attachment.js";
+import type { ViewMode } from "../core/review-artifact.js";
 import { isSealedBallot } from "../core/blind.js";
 import type { BlindReveal } from "../core/blind.js";
 import type { AcceptanceGoal, Actor, AnswerRecord, ClarificationRequest, DefaultNotice, Grant, OpResult, RequestBody, ReviewIntent } from "../core/types.js";
@@ -35,6 +36,7 @@ export interface RequestView {
 }
 
 export interface ReviewView {
+  view?: ViewMode;
   id: string;
   page_response_ms?: number;
   follow_up?: FollowUpSource;
@@ -156,6 +158,10 @@ export function cardMarkdown(v: RequestView, mark?: string, review?: ReviewView)
   for (const preview of b.previews ?? []) {
     out.push(`**${preview.label}**`, "");
     if ("text" in preview) out.push(preview.text.split(/\r?\n/).map(line => "    " + line).join("\n"), "");
+  }
+  if (b.artifact) {
+    out.push(`Supporting ${b.artifact.format}: ${b.artifact.title} (source revision ${b.artifact.revision}, generated ${b.artifact.generated_at}).`,
+      v.review_id ? `Open it with utp page ${v.review_id}.` : "Open the supporting artifact on the review page.", "");
   }
   if (needsEvidencePage(b)) {
     if (reviewId && v.current && ["queued", "presented", "default_claimed"].includes(v.status)) {

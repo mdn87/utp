@@ -9,6 +9,7 @@
 // a recommendation (including recommended approvals, narrowings, or declines).
 
 import { needsEvidencePage } from "./attachment.js";
+import { openArtifact } from "./review-artifact.js";
 import { earlierCard } from "./review-history.js";
 import { isSealedBallot } from "./blind.js";
 import { contextMarkdown, reviewMarkdown, type RequestView, type ReviewView } from "../cli/render.js";
@@ -245,11 +246,13 @@ export function projectReviewToDialog(review: ReviewView, caps: DialogCapabiliti
     && ["queued", "presented", "default_claimed"].includes(c.status));
   const needsPage = review.items.some(c => c.current && ["queued", "presented", "default_claimed"].includes(c.status) && needsEvidencePage(c.body));
   const hasLevel3 = openCards.some((c) => c.body.level === 3 && (cardHasAuthorization(c.body) || isSealedBallot(c.body)));
-  const fallback: DialogProjection["fallback"] = (openCards.length >= 3 || needsPage)
+  const hasArtifact = openCards.some(c => !!c.body.artifact);
+  const fallback: DialogProjection["fallback"] = (openCards.length >= 3 || needsPage || openCards.some(c => openArtifact(c.body, review.view)))
     ? "review-page"
     : hasLevel3 ? "terminal" : "markdown";
   const fallback_markdown = reviewMarkdown(review);
   const reasons: DialogRefusal[] = [];
+  if (hasArtifact) reasons.push({ code: "drops_content", message: "Use the full review to keep the supporting artifact with this question." });
 
   if (!Object.hasOwn(DIALOG_SURFACES, `${caps.platform}:${surface.tool}`) || caps.available === false || caps.interactive === false) {
     reasons.push({ code: "unavailable", message: `${surface.tool} is unavailable or non-interactive in this session.` });

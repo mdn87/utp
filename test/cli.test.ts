@@ -50,6 +50,87 @@ function repo(remote?: string): string {
   return dir;
 }
 
+test("review views only enhance queued human decisions and preserve their saved choices", async () => {
+  const data = mkdtempSync(path.join(tmpdir(), "utp-view-data-"));
+  const svc = await startServer({ dataDir: data, port: 0 });
+  const o = { cwd: repo(), home: mkdtempSync(path.join(tmpdir(), "utp-view-home-")) };
+  const run = async (args: string[], env: Record<string, string> = {}) => {
+    const result = await utp([...args, "--json"], { ...o, env });
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  try {
+    const galleryFile = path.join(o.cwd, "formats.html");
+    const offline = await run(["formats", "diagram", "--file", galleryFile]);
+    assert.deepEqual(Object.keys(offline.formats), ["diagram"]);
+    assert.match(offline.gallery, /formats\.html#diagram$/);
+    assert.ok(readFileSync(galleryFile, "utf8").includes('id="diagram"'));
+    assert.equal((await utp(["leak-check", "--generic", galleryFile], o)).code, 0);
+    const diagnostic = path.join(o.cwd, "diagnostic.html");
+    writeFileSync(diagnostic, '<p data-file="/private/fixture.txt">Example</p>');
+    assert.equal((await utp(["leak-check", "--generic", diagnostic], o)).code, 20);
+    assert.notEqual((await utp(["formats", "--file", galleryFile], o)).code, 0);
+    assert.equal(Object.keys((await run(["formats"])).formats).length, 9);
+    await utp(["connect", svc.url], { ...o, input: createToken(data, "workstation") });
+    await run(["init"]);
+    assert.equal((await run(["flush", "--view", "rich"])).review_id, null);
+    assert.equal((await utp(["new", "choose", "--file", "choice.json"], o)).code, 0);
+    const card = JSON.parse(readFileSync(path.join(o.cwd, "choice.json"), "utf8"));
+    const original = "<!doctype html><title>Queue map</title><details><summary>Worker</summary>Reads pending rows</details>";
+    writeFileSync(path.join(o.cwd, "map.html"), original);
+    const { source } = await run(["attach", "map.html"]);
+    const artifact = { format: "diagram", title: "Inspect the queue map", source, revision: "queue-v1", generated_at: "2026-11-10T12:00:00Z" };
+    const stage = async (question: string, args: string[], env: Record<string, string> = {}, use: "decide" | "reference" | "none" = "decide") => {
+      const batch = { review: { intent: { asked: question, doing: "Compare import behavior.", scope_delta: "none" },
+        requests: [{ ...card, question, ...(use === "none" ? {} : { artifact: { ...artifact, use } }) }] } };
+      writeFileSync(path.join(o.cwd, "batch.json"), JSON.stringify(batch));
+      return run(["stage", "batch.json", ...args], env);
+    };
+    const simple = await stage("Which parser should handle missing rows?", ["--flush", "--view", "rich"], {}, "none");
+    assert.equal(simple.route, "conversation");
+    const reference = await stage("Which parser should handle dated rows?", ["--flush"], {}, "reference");
+    assert.equal(reference.route, "conversation");
+    const requested = await stage("Which parser should handle quoted rows?", ["--flush"], { UTP_REVIEW_VIEW: "rich" }, "reference");
+    assert.equal(requested.route, "review-page");
+    const staged = await stage("Which parser should handle empty names?", []);
+    const rejected = await utp(["flush", staged.review_id, "--view", "typo"], o);
+    assert.notEqual(rejected.code, 0);
+    const rich = await run(["flush", staged.review_id, "--view", "rich"], { UTP_REVIEW_VIEW: "plain" });
+    assert.equal(rich.route, "review-page");
+    const page = await fetch(rich.url);
+    const html = await page.text();
+    assert.match(html, /<details class="review-artifact" open/);
+    assert.match(html, /Inspect the queue map/);
+    assert.doesNotMatch(html, /Reads pending rows/);
+    const fileUrl = new URL(html.match(/data-artifact-url="([^"]+)"/)![1]!, page.url);
+    const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
+    const file = await fetch(fileUrl, { headers: { Cookie: cookie, "Sec-Fetch-Dest": "iframe" } });
+    const encoded = (await file.text()).match(/data:text\/html;charset=utf-8;base64,([A-Za-z0-9+/=]+)/)![1]!;
+    assert.ok(Buffer.from(encoded, "base64").toString().includes("Reads pending rows"));
+    assert.match(file.headers.get("content-security-policy")!, /frame-src data:;/);
+    const download = await fetch(fileUrl, { headers: { Cookie: cookie } });
+    assert.match(download.headers.get("content-disposition")!, /^attachment/);
+    assert.equal(await download.text(), original);
+    assert.match(file.headers.get("content-security-policy")!, /sandbox allow-scripts(?:;|$)/);
+    assert.equal(file.headers.get("referrer-policy"), "no-referrer");
+    const form = new URLSearchParams({ presentation: html.match(/name="presentation" value="([^"]+)"/)![1]!,
+      "choice-0": card.options[1].id, "action-0": "" });
+    const saved = await fetch(page.url, { method: "POST", body: form,
+      headers: { Cookie: cookie, Origin: new URL(page.url).origin } });
+    assert.equal(saved.status, 200);
+    const packet = await run(["resume", rich.review_id]);
+    assert.equal(packet.cards[0].answer.value, card.options[1].id);
+    const direct = await stage("Which parser should handle legacy rows?", ["--flush"]);
+    assert.equal(direct.route, "review-page");
+    const plain = await stage("Which parser should handle duplicate rows?", ["--flush", "--view", "plain"], { UTP_REVIEW_VIEW: "rich" });
+    assert.equal(plain.route, "conversation");
+    const manualPage = await run(["page", plain.review_id]);
+    const simpleHtml = await (await fetch(manualPage.url)).text();
+    assert.match(simpleHtml, /<details class="review-artifact">/);
+    assert.doesNotMatch(simpleHtml, /<iframe[^>]* src=/);
+  } finally { await svc.close(); }
+});
+
 test("native session IDs keep parallel reviews separate and let a fresh process resume the same card", async () => {
   const data = mkdtempSync(path.join(tmpdir(), "utp-native-data-"));
   const svc = await startServer({ dataDir: data, port: 0 });

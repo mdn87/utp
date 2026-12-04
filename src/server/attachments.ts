@@ -5,6 +5,7 @@ import type { ServerResponse } from "node:http";
 import type { RequestView } from "../cli/render.js";
 import { attachmentMediaType, MAX_ATTACHMENT_BYTES, parseAttachmentSource } from "../core/attachment.js";
 import { EXIT, type OpResult } from "../core/types.js";
+import { isolatedArtifact, sendIsolatedHtml } from "./artifact-html.js";
 
 const MAX_PROJECT_BYTES = 128 * 1024 * 1024;
 const MAX_PROJECT_FILES = 256;
@@ -13,7 +14,7 @@ const digestName = /^[a-f0-9]{64}$/;
 /** Called after the service opens the project's engine and acquires its single-writer lock. */
 export function putAttachment(storesDir: string, project: string, args: Record<string, unknown>): OpResult {
   const { name, data } = args;
-  if (typeof name !== "string" || !attachmentMediaType(name)) return { code: EXIT.CHECK_FAILED, message: "Use a named text, image, PDF, audio, MP4 or ZIP file." };
+  if (typeof name !== "string" || !attachmentMediaType(name)) return { code: EXIT.CHECK_FAILED, message: "Use a named text, HTML, image, PDF, audio, MP4 or ZIP file." };
   if (typeof data !== "string" || !data.length || data.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) {
     return { code: EXIT.CHECK_FAILED, message: "An evidence file must contain 1 byte to 8 MiB." };
   }
@@ -73,9 +74,19 @@ function sendEvidenceFile(res: ServerResponse, storesDir: string, project: strin
     res.end("This evidence file is unavailable. Return to the review to request an excerpt.");
     return;
   }
-  const disposition = ["application/pdf", "application/zip"].includes(file.mediaType) ? "attachment" : "inline";
+  const disposition = ["text/html", "application/pdf", "application/zip"].includes(file.mediaType) ? "attachment" : "inline";
   const name = encodeURIComponent(file.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16));
   res.writeHead(200, { ...headers, "content-type": file.mediaType, "content-length": file.bytes.length,
     "content-disposition": `${disposition}; filename*=UTF-8''${name}` });
   res.end(file.bytes);
+}
+
+/** Navigation or download never serves executable HTML at the review origin. */
+export function sendArtifact(res: ServerResponse, storesDir: string, project: string, card: RequestView | undefined, framed: boolean): void {
+  const source = card?.body.artifact?.source;
+  if (framed && source) {
+    const file = readAttachment(storesDir, project, source);
+    if (file?.mediaType === "text/html") return sendIsolatedHtml(res, isolatedArtifact(file.bytes));
+  }
+  sendEvidenceFile(res, storesDir, project, source);
 }

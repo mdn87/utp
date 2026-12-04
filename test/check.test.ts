@@ -5,6 +5,19 @@ import { cardMarkdown, type RequestView } from "../src/cli/render.js";
 import { reviewHtml } from "../src/server/review-html.js";
 import type { RequestBody } from "../src/core/types.js";
 
+test("supporting artifacts require a pinned HTML attachment and keep blind reviews anonymous", () => {
+  const artifact = { format: "editor", title: "Edit the settings", revision: "v2",
+    source: "utp-attachment:" + "a".repeat(64) + "/settings.html", generated_at: "2026-10-12T12:00:00.05Z" };
+  const issues = (fields: object) => checkRequest({ ...valid(), ...fields }).map(f => f.rule);
+  assert.ok(!issues({ artifact }).includes("S33-review-artifact"));
+  for (const change of [{ format: "other" }, { source: "settings.html" }, { revision: "" },
+    { generated_at: "2026-02-30T10:00:00Z" }, { use: "always" }]) {
+    assert.ok(issues({ artifact: { ...artifact, ...change } }).includes("S33-review-artifact"));
+  }
+  assert.ok(issues({ artifact, kind: "judge" }).includes("S33-review-artifact"));
+  assert.ok(issues({ artifact, sealed_ballot: {} }).includes("S33-review-artifact"));
+});
+
 const valid = (): RequestBody => ({
   kind: "choose", category: "approach", question: "Which parser should the import use?", why_now: "The import step needs one.",
   options: [

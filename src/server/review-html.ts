@@ -15,6 +15,8 @@ import { reviewStyle, themeColor } from "./review-style.js";
 import { comparisonEvidenceHtml, goalEvidenceHtml, hasPairedVideos } from "./evidence-html.js";
 import { acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
 import { escapeText } from "./html-text.js";
+import { artifactHtml, artifactScript } from "./artifact-html.js";
+import { openArtifact } from "../core/review-artifact.js";
 export { escapeText } from "./html-text.js";
 
 const playComparisons = `document.addEventListener("click", (event) => {
@@ -321,6 +323,10 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     if (b.kind !== "notice") parts.push("<h3>What this question addresses</h3>");
     parts.push(notice(b.summary ?? b.why_now));
     if (b.summary && b.summary !== b.why_now) parts.push("<h3>Why now</h3>", notice(b.why_now));
+    if (b.artifact && review.evidencePath) {
+      parts.push(artifactHtml(b.artifact, `${review.evidencePath}/${item.id}@${item.revision}/artifact`, openArtifact(b, review.view),
+        b.level === 2 && b.kind !== "notice" && !hasAuth && !isSealedBallot(b)));
+    }
     if (item.clarification) parts.push(item.clarification.outcome === "unsure"
       ? '<p role="status">Confirm the current choice before the agent continues.</p>'
       : '<p role="status">Clarification requested. The agent will see it when it checks this question.</p>');
@@ -472,7 +478,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     <div class="form-actions">
       <button type="submit" name="preview" value="1" class="button-secondary">Check combined plan</button>
       <button type="submit">${opts.previewLines?.length ? "Confirm and save" : "Save answers"}</button>
-    </div></form>${videoScript}${draft ? acceptanceDraftTag : ""}`);
+    </div></form>${videoScript}${draft ? acceptanceDraftTag : ""}${review.evidencePath && review.items.some(i => i.body.artifact) ? artifactScript : ""}`);
 }
 
 export function page(title: string, body: string): string {

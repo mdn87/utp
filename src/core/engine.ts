@@ -13,7 +13,8 @@ import { EventEmitter } from "node:events";
 import { answerValue, reviewMarkdown, type ReviewView } from "../cli/render.js";
 import { followUpCard, matchesHistory, previousDecision, type FollowUpSource, type HistoryCard, type HistoryReview } from "./review-history.js";
 import { pinRevisitTarget, isRevisitOutcome, revisitText, type EarlierDecision, type RevisitRecord } from "./revisit.js";
-import { needsEvidencePage } from "./attachment.js";
+import { hasAttachment, needsEvidencePage } from "./attachment.js";
+import { isViewMode, openArtifact, type ViewMode } from "./review-artifact.js";
 import { BALLOT_OPTIONS, isSealedBallot, normalizeBlind, publicJudgment, revealJudgment } from "./blind.js";
 import { interpretChat, laterCorrection, withinListedScope, type ChatTurn } from "./conversation.js";
 import { checkRequest, intentFailure, reviewRequestsHash, validReviewIntent, validTaskTitle } from "./check.js";
@@ -83,6 +84,7 @@ export interface Req {
 }
 
 export interface Review {
+  view?: ViewMode;
   id: string;
   status: "open" | "prepared";
   owner?: Actor;
@@ -281,6 +283,7 @@ function contentKey(body: RequestBody, basis: Basis): string {
     notes: body.notes ?? null,
     previews: Array.isArray(body.previews) ? body.previews.map(sorted) : [],
     evidence: body.evidence?.map(sorted) ?? [],
+    ...(body.artifact ? { artifact: sorted(body.artifact) } : {}),
     glossary: sorted(body.glossary),
     recommendation: sorted(body.recommendation),
     waivers: body.waivers?.map(sorted) ?? [],
@@ -725,7 +728,7 @@ export class Engine {
       doing: "Gather fresh decisions for this round.", scope_delta: "none",
       ...(original?.shared_glossary ? { shared_glossary: original.shared_glossary } : {}),
       ...(original?.shared_evidence ? { shared_evidence: original.shared_evidence } : {}) };
-    const failures = bodies.flatMap((body, i) => checkRequest(body, { glossary: intent.shared_glossary, evidence: intent.shared_evidence })
+    const failures = bodies.flatMap((body, i) => this.checkCard(body, { glossary: intent.shared_glossary, evidence: intent.shared_evidence })
       .map(issue => ({ ...issue, message: `Card ${i + 1}. ${issue.message}` })));
     if (failures.length) return { code: EXIT.CHECK_FAILED, failures, message: failures.map(f => f.message).join(" ") };
     const at = this.now().toISOString();
@@ -886,6 +889,17 @@ export class Engine {
     return this.ask({ body, basis: a.basis }, actor, opId, { policy, result });
   }
 
+  private checkCard(input: unknown, shared?: SharedContext) {
+    const failures = checkRequest(input, shared);
+    if (!failures.length) {
+      const artifact = (input as RequestBody).artifact;
+      if (artifact && !hasAttachment(this.store.dir, artifact.source)) {
+        failures.push({ rule: "S33-review-artifact", message: "Attach the HTML in this project and use the source returned by utp attach.", waivable: false });
+      }
+    }
+    return failures;
+  }
+
   private ask(a: Args, actor: Actor, opId?: string, decision?: { policy: PolicyRecord; result: OpResult }): OpResult {
     const rawShared = a.shared as SharedContext | undefined;
     const shared: SharedContext | undefined = rawShared && typeof rawShared === "object" && !Array.isArray(rawShared)
@@ -893,7 +907,7 @@ export class Engine {
         ...(rawShared.glossary && typeof rawShared.glossary === "object" && !Array.isArray(rawShared.glossary) ? { glossary: rawShared.glossary } : {}),
         ...(Array.isArray(rawShared.evidence) ? { evidence: rawShared.evidence } : {}),
       } : undefined;
-    const failures = checkRequest(a.body, shared);
+    const failures = this.checkCard(a.body, shared);
     if (failures.length) return { code: EXIT.CHECK_FAILED, failures };
     const body = this.revisitBody(blindBody(a.body as RequestBody));
     if ("code" in body) return body;
@@ -930,6 +944,8 @@ export class Engine {
   }
 
   private flush(actor: Actor, opId: string | undefined, delivery: Args): OpResult {
+    const view = delivery.view === undefined ? "auto" : delivery.view;
+    if (!isViewMode(view)) return { code: EXIT.CHECK_FAILED, message: "Choose auto, plain or rich for the review view." };
     const requestedReview = typeof delivery.review === "string" ? this.reviews.get(delivery.review) : undefined;
     const ownReviewId = this.openReviews.get(actorKey(actor));
     const review = delivery.review !== undefined
@@ -955,7 +971,7 @@ export class Engine {
     const digest = questions === 0 && delivery.digest === true;
     const needsPage = items.some(k => {
       const body = this.revs.get(k)!.body;
-      return body.sealed_ballot || needsEvidencePage(body);
+      return body.sealed_ballot || needsEvidencePage(body) || (body.kind !== "notice" && openArtifact(body, view));
     });
     const route = digest ? "morning-report" : (questions >= 3 || needsPage) ? "review-page" : "conversation";
     const defaults = digest ? [] : [...this.revs.values()].flatMap((rev): DefaultNotice[] => {
@@ -973,9 +989,9 @@ export class Engine {
         conflict: rev.status === "late_conflict",
       }];
     });
-    return this.commit("flush", "review.flushed", actor, { review_id: review.id, default_notices: defaults,
+    return this.commit("flush", "review.flushed", actor, { review_id: review.id, default_notices: defaults, view,
       ...(delivery.notify === true && questions ? { notify_questions: questions } : {}), ...(digest ? { digest: true } : {}) },
-      { code: EXIT.OK, review_id: review.id, items, route, ...(needsVerified ? { needs_verified_channel: true } : {}), ...(digest ? { digest: true } : {}) }, opId,
+      { code: EXIT.OK, review_id: review.id, items, route, view, ...(needsVerified ? { needs_verified_channel: true } : {}), ...(digest ? { digest: true } : {}) }, opId,
       delivery.intent ? { intent: delivery.intent } : {});
   }
 
@@ -1446,7 +1462,7 @@ export class Engine {
     if (!canTransition(st, "superseded")) {
       return { code: EXIT.NOT_ALLOWED, message: `a ${st} request can't be revised${st === "outcome_unknown" ? "; reconcile it first" : ""}` };
     }
-    const failures = checkRequest(a.body);
+    const failures = this.checkCard(a.body);
     if (failures.length) return { code: EXIT.CHECK_FAILED, failures };
     const body = this.revisitBody(blindBody(a.body as RequestBody));
     if ("code" in body) return body;
@@ -1640,6 +1656,7 @@ export class Engine {
         }
       }
       return { code: EXIT.OK, review: { id: v.id, status: v.status, presentations: v.presentations, items,
+        ...(v.view ? { view: v.view } : {}),
         ...(v.follow_up ? { follow_up: v.follow_up } : {}),
         ...(v.owner ? { owner: v.owner } : {}),
         ...(v.intent ? { intent: v.intent } : {}),
@@ -1784,6 +1801,7 @@ export class Engine {
         if (!v) throw new CorruptStoreError(`flush of unknown review ${String(d.review_id)}`);
         v.items = v.items.filter((k) => this.revs.get(k)?.status === "queued");
         if (e.payloads?.intent) v.intent = this.store.getPayload<ReviewIntent>(e.payloads.intent);
+        if (isViewMode(d.view)) v.view = d.view;
         v.status = "prepared";
         v.default_notices = (d.default_notices as DefaultNotice[] | undefined) ?? [];
         if (typeof d.notify_questions === "number") v.delivery = { questions: d.notify_questions, state: "pending" };

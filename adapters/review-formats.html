@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:">
+<title>HTML handoff gallery · Tidepool (illustrative)</title>
+<style>
+:root{--bg:#f6f5f1;--panel:#fff;--ink:#1c2227;--muted:#535d66;--line:#cfccc3;--accent:#0a6863;--accent-ink:#fff;--soft:#e2f0ee;--ok:#1f6235;--ok-soft:#e3f2e7;--warn:#7f4500;--warn-soft:#fcefd9;--bad:#9c2228;--bad-soft:#fbe6e6;--r:12px;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#11161a;--panel:#1a2026;--ink:#e7ebee;--muted:#a7b2bb;--line:#36434d;--accent:#5fc8bf;--accent-ink:#04201d;--soft:#173533;--ok:#90d8a6;--ok-soft:#163120;--warn:#f3bb6b;--warn-soft:#382811;--bad:#ff9ea2;--bad-soft:#3b1b1d}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--accent)}
+.skip{position:absolute;left:-9999px}.skip:focus{left:1rem;top:1rem;z-index:10;background:var(--panel);padding:.5rem 1rem;border-radius:8px}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1rem}
+header.top{padding:2rem 0 1rem}
+header.top h1{margin:0 0 .4rem;font-size:clamp(1.5rem,4vw,2.2rem);line-height:1.2}
+.lede{color:var(--muted);max-width:46rem;margin:0 0 1rem}
+.notice{border-left:4px solid var(--warn);background:var(--warn-soft);padding:.6rem .9rem;border-radius:6px;max-width:46rem}
+#toc{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+#toc ul{display:flex;gap:.4rem;list-style:none;margin:0 auto;padding:.5rem 1rem;max-width:72rem;overflow-x:auto}
+#toc a{display:inline-block;white-space:nowrap;padding:.35rem .75rem;border-radius:999px;border:1px solid var(--line);text-decoration:none;color:var(--ink);background:var(--panel)}
+main{display:grid;gap:1.5rem;padding:1.5rem 1rem 4rem}
+section.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:clamp(1rem,3vw,1.5rem);scroll-margin-top:4rem;min-width:0}
+.sec-head{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between}
+h2{margin:0;font-size:1.35rem}h3{margin:.2rem 0 .5rem;font-size:1.1rem}h4{margin:.8rem 0 .3rem}
+.kicker{color:var(--muted);margin:.3rem 0 1rem}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:.45rem .85rem;min-height:2.75rem}
+button:hover{border-color:var(--accent)}
+button[aria-pressed=true],button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+button.ghost{min-height:2.25rem;font-size:.875rem}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+select,input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea{border:1px solid var(--line);border-radius:8px;padding:.45rem .6rem;background:var(--panel);min-height:2.75rem;max-width:100%}
+input[type=checkbox],input[type=radio]{width:1.2rem;height:1.2rem;accent-color:var(--accent)}
+input[type=range]{accent-color:var(--accent);width:100%}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.split{display:grid;gap:1rem;margin-top:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))}
+.panel{border:1px solid var(--line);border-radius:10px;padding:1rem;background:var(--bg);min-width:0}
+.panel>:first-child{margin-top:0}
+.pill{display:inline-block;font-size:.8rem;font-weight:600;padding:.05rem .55rem;border-radius:999px;vertical-align:middle}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}.pill.muted{background:var(--line);color:var(--ink)}
+.meters{display:grid;grid-template-columns:auto 1fr;gap:.3rem .8rem;margin:0}.meters dd{margin:0}
+meter{width:8rem;vertical-align:middle}
+.check{display:flex;gap:.5rem;align-items:center;min-height:2.75rem}
+.code{counter-reset:ln;list-style:none;margin:0;padding:.5rem 0;background:#0f1a1f;color:#e6edf1;border-radius:10px;overflow-x:auto;font:14px/1.6 ui-monospace,Consolas,monospace}
+.code li{counter-increment:ln;display:flex;align-items:center;gap:.6rem;padding:0 .75rem;min-height:2.1rem}
+.code li::before{content:counter(ln);min-width:2ch;text-align:right;color:#8ea3ad;flex:none}
+.code code{white-space:pre;flex:1}
+.code li.hl{background:#284852}
+.code button{min-height:1.9rem;padding:0 .55rem;font-size:.8rem;border-radius:999px;background:#16262d;color:#e6edf1;border:2px solid #6fb7c1}
+.code button[data-sev=blocking]{border-color:#ff9ea2}.code button[data-sev=praise]{border-color:#90d8a6}
+.code button[aria-pressed=true]{background:#e6edf1;color:#0f1a1f}
+.preview{display:grid;place-items:center;padding:1.5rem 1rem;border-radius:10px;background:repeating-linear-gradient(45deg,var(--bg),var(--bg) 10px,var(--panel) 10px,var(--panel) 20px);border:1px dashed var(--line)}
+.tool-card{display:grid;gap:.5rem;width:min(100%,20rem);padding:1.25rem;border-radius:14px;border:1px solid var(--line);background:var(--panel);box-shadow:0 2px 8px #0002}
+.tool-card .pill{justify-self:start}.tool-card h3,.tool-card p{margin:0}.tool-card p{color:var(--muted);font-size:.9rem}
+[data-look=compact] .tool-card{grid-template-columns:auto 1fr auto;align-items:center;width:min(100%,26rem);padding:.6rem .8rem;gap:.6rem}
+[data-look=compact] .tool-card p{display:none}[data-look=compact] .tool-card h3{font-size:1rem}
+[data-look=contrast] .tool-card{background:#000;color:#fff;border:3px solid #fff;outline:2px solid #000;box-shadow:none}
+[data-look=contrast] .tool-card p{color:#fff}[data-look=contrast] .tool-card .pill{background:#fff;color:#000}
+[data-look=contrast] .tool-card button{background:#ffe14d;color:#000;border:2px solid #fff;font-weight:700}
+.stepper{display:flex;flex-wrap:wrap;gap:.4rem;list-style:none;padding:0;margin:0 0 1rem;counter-reset:st}
+.stepper li{counter-increment:st;padding:.2rem .7rem;border-radius:999px;border:1px solid var(--line);color:var(--muted);font-size:.9rem}
+.stepper li::before{content:counter(st) ". "}
+.stepper li[aria-current]{background:var(--soft);color:var(--ink);border-color:var(--accent);font-weight:600}
+.phone{max-width:22rem;min-height:15rem;border:8px solid var(--ink);border-radius:26px;padding:1rem;background:var(--panel);margin-bottom:1rem}
+.phone fieldset{border:0;padding:0;margin:0;display:grid;gap:.3rem}.phone legend{font-weight:600;margin-bottom:.4rem}
+.graph{position:relative;aspect-ratio:5/3;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-height:15rem}
+.graph svg{position:absolute;inset:0;width:100%;height:100%}
+.graph line{stroke:var(--line);stroke-width:2;vector-effect:non-scaling-stroke}
+.graph line.on{stroke:var(--accent);stroke-width:4}
+.node{position:absolute;transform:translate(-50%,-50%);font-size:.85rem;padding:.25rem .6rem;min-height:2.5rem;white-space:nowrap}
+.node.near{border:2px solid var(--accent)}
+.deck{border:1px solid var(--line);border-radius:10px;min-height:15rem;padding:clamp(1rem,4vw,2rem);background:linear-gradient(135deg,var(--soft),var(--panel))}
+.deck h3{font-size:clamp(1.3rem,3.5vw,1.8rem);margin-top:0}
+.big{font-size:clamp(2rem,8vw,3.5rem);font-weight:700;margin:0;color:var(--accent)}
+.table-wrap{overflow-x:auto;margin-top:1rem}
+table{border-collapse:collapse;width:100%;min-width:34rem}
+caption{text-align:left;font-weight:600;padding-bottom:.4rem}
+th,td{text-align:left;vertical-align:top;padding:.55rem .6rem;border-bottom:1px solid var(--line)}
+summary{cursor:pointer;color:var(--accent)}
+.form-grid{display:grid;gap:.8rem 1.2rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
+.form-grid label:not(.check){display:grid;gap:.25rem;font-weight:500}
+textarea{width:100%;font:13px/1.5 ui-monospace,Consolas,monospace}
+footer{color:var(--muted);padding-bottom:3rem}
+@media (max-width:520px){.node{font-size:.72rem;padding:.2rem .4rem;min-height:2.2rem}.graph{aspect-ratio:4/5}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the gallery</a>
+<header class="top wrap">
+<h1>Nine ways to review a project</h1>
+<p class="lede">Compare designs, try a reservation, follow the system diagram or edit the settings for <strong>Tidepool</strong>, a fictional neighborhood tool library. Download any example to use it offline.</p>
+<p class="notice"><strong>Illustrative data.</strong> The people, code and pilot results are examples.</p>
+</header>
+<nav id="toc" aria-label="Gallery sections">
+<ul>
+<li><a href="#plan">Plan</a></li><li><a href="#code-review">Code review</a></li><li><a href="#design">Design</a></li>
+<li><a href="#prototype">Prototype</a></li><li><a href="#diagram">Diagram</a></li><li><a href="#deck">Deck</a></li>
+<li><a href="#research">Research</a></li><li><a href="#report">Report</a></li><li><a href="#editor">Editor</a></li>
+</ul>
+</nav>
+<main id="main" class="wrap" tabindex="-1">
+
+<section id="plan" class="card" aria-labelledby="plan-h">
+<div class="sec-head"><h2 id="plan-h">Compare three reservation plans</h2><button type="button" class="ghost" data-download="plan" aria-label="Download the plan example as standalone HTML">Download example</button></div>
+<p class="kicker">How should members reserve a tool? Pick an option to compare its trade-offs against the shared rollout.</p>
+<div class="row" role="group" aria-label="Reservation options">
+<button type="button" data-option="queue" aria-pressed="false">A · First-come queue</button>
+<button type="button" data-option="slots" aria-pressed="true">B · Calendar slots</button>
+<button type="button" data-option="lottery" aria-pressed="false">C · Weekly lottery</button>
+</div>
+<div class="split">
+<div id="plan-detail" class="panel" aria-live="polite"></div>
+<div class="panel"><h3>Rollout (same for every option)</h3>
+<ol><li>Week 1: tag the 40 shelf tools and photograph them.</li><li>Week 2: invite 25 pilot members.</li><li>Weeks 3–6: run the pilot, log late returns.</li><li>Week 7: decide whether to open to the street.</li></ol></div>
+</div>
+</section>
+
+<section id="code-review" class="card" aria-labelledby="cr-h">
+<div class="sec-head"><h2 id="cr-h">Review the proposed reservation code</h2><button type="button" class="ghost" data-download="code-review" aria-label="Download the code review example as standalone HTML">Download example</button></div>
+<p class="kicker">A proposed <code>reserve.js</code>. Numbered markers carry review notes; select one to read it beside the code.</p>
+<div class="split">
+<ol class="code" aria-label="reserve.js, proposed version">
+<li><code>export function reserve(tool, member, days) {</code></li>
+<li><code>  if (tool.holds.length &gt; 0) return null;</code><button type="button" data-note="n1" data-sev="blocking" aria-pressed="false" aria-label="Note 1, blocking, line 2">1</button></li>
+<li><code>  const start = new Date();</code></li>
+<li><code>  const end = addDays(start, days);</code><button type="button" data-note="n2" data-sev="suggestion" aria-pressed="false" aria-label="Note 2, suggestion, line 4">2</button></li>
+<li><code>  if (days &gt; 7) throw new Error("too long");</code><button type="button" data-note="n3" data-sev="blocking" aria-pressed="false" aria-label="Note 3, blocking, line 5">3</button></li>
+<li><code>  tool.holds.push({ member: member.id, start, end });</code></li>
+<li><code>  notify(member, `Reserved ${tool.name}`);</code><button type="button" data-note="n4" data-sev="praise" aria-pressed="false" aria-label="Note 4, praise, line 7">4</button></li>
+<li><code>  return { start, end };</code></li>
+<li><code>}</code></li>
+</ol>
+<div>
+<label class="check"><input type="checkbox" id="review-filter"> Show blocking notes only</label>
+<div id="review-note" class="panel" aria-live="polite"><p>Select a numbered marker to read the note for that line.</p></div>
+</div>
+</div>
+</section>
+
+<section id="design" class="card" aria-labelledby="design-h">
+<div class="sec-head"><h2 id="design-h">Compare three designs for a tool card</h2><button type="button" class="ghost" data-download="design" aria-label="Download the design example as standalone HTML">Download example</button></div>
+<p class="kicker">See how spacing, contrast and supporting details change the same listing. Compare all three to choose a direction.</p>
+<div class="row" role="group" aria-label="Tool card variant">
+<button type="button" data-variant="comfortable" aria-pressed="true">Comfortable</button>
+<button type="button" data-variant="compact" aria-pressed="false">Compact</button>
+<button type="button" data-variant="contrast" aria-pressed="false">High contrast</button>
+<button type="button" data-variant="all" aria-pressed="false">Compare all three</button>
+</div>
+<div class="split">
+<div id="design-preview" class="preview" data-look="comfortable">
+<article class="tool-card" aria-label="Tool card preview"><span class="pill ok">Available</span><h3>Orbital sander</h3><p>Shelf B2 · returned yesterday · 4 loans this month</p><button type="button" class="primary">Reserve</button></article>
+</div>
+<div id="design-spec" class="panel" aria-live="polite"></div>
+</div>
+<div id="design-comparison" class="split" hidden></div>
+</section>
+
+<section id="prototype" class="card" aria-labelledby="proto-h">
+<div class="sec-head"><h2 id="proto-h">Try the reservation flow</h2><button type="button" class="ghost" data-download="prototype" aria-label="Download the prototype example as standalone HTML">Download example</button></div>
+<p class="kicker">The reservation flow on a phone. Your choices carry through to the confirmation.</p>
+<ol class="stepper" id="proto-steps"><li aria-current="step">Pick a tool</li><li>Loan length</li><li>Confirm</li><li>Done</li></ol>
+<div class="phone">
+<div data-screen="0"><fieldset><legend>Which tool?</legend>
+<label class="check"><input type="radio" name="tool" value="Orbital sander" checked> Orbital sander</label>
+<label class="check"><input type="radio" name="tool" value="3 m ladder"> 3 m ladder</label>
+<label class="check"><input type="radio" name="tool" value="Pressure washer"> Pressure washer</label></fieldset></div>
+<div data-screen="1" hidden><label class="check">Loan length <select id="proto-days"><option value="2">2 days</option><option value="4" selected>4 days</option><option value="7">7 days</option></select></label><p>Pickup is Saturday morning from shelf B.</p></div>
+<div data-screen="2" hidden><h3>Confirm reservation</h3><p data-summary></p></div>
+<div data-screen="3" hidden><h3>Reserved ✓</h3><p data-summary></p><p>Code <strong>TP-0417</strong> (illustrative). We'll remind you a day before it's due.</p></div>
+</div>
+<div class="row"><button type="button" id="proto-back">Back</button><button type="button" id="proto-next" class="primary">Next</button><span id="proto-status" role="status"></span></div>
+</section>
+
+<section id="diagram" class="card" aria-labelledby="diagram-h">
+<div class="sec-head"><h2 id="diagram-h">Explore the lending system diagram</h2><button type="button" class="ghost" data-download="diagram" aria-label="Download the diagram example as standalone HTML">Download example</button></div>
+<p class="kicker">Tidepool's parts and how they talk. Select a node to see its role and highlight its connections.</p>
+<div class="split">
+<div class="graph" role="group" aria-label="System diagram">
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+<line data-edge="app api" x1="18" y1="22" x2="50" y2="22"/><line data-edge="admin api" x1="18" y1="78" x2="50" y2="22"/>
+<line data-edge="api db" x1="50" y1="22" x2="82" y2="22"/><line data-edge="api jobs" x1="50" y1="22" x2="50" y2="78"/>
+<line data-edge="jobs db" x1="50" y1="78" x2="82" y2="22"/><line data-edge="jobs sms" x1="50" y1="78" x2="82" y2="78"/>
+</svg>
+<button type="button" class="node" data-node="app" aria-pressed="false" style="left:18%;top:22%">Member app</button>
+<button type="button" class="node" data-node="api" aria-pressed="false" style="left:50%;top:22%">Lending API</button>
+<button type="button" class="node" data-node="db" aria-pressed="false" style="left:82%;top:22%">Holds DB</button>
+<button type="button" class="node" data-node="admin" aria-pressed="false" style="left:18%;top:78%">Shelf console</button>
+<button type="button" class="node" data-node="jobs" aria-pressed="false" style="left:50%;top:78%">Reminder job</button>
+<button type="button" class="node" data-node="sms" aria-pressed="false" style="left:82%;top:78%">SMS relay</button>
+</div>
+<div id="node-detail" class="panel" aria-live="polite"></div>
+</div>
+</section>
+
+<section id="deck" class="card" aria-labelledby="deck-h">
+<div class="sec-head"><h2 id="deck-h">Present the four-slide pilot proposal</h2><button type="button" class="ghost" data-download="deck" aria-label="Download the deck example as standalone HTML">Download example</button></div>
+<p class="kicker">Use the buttons, or focus the slide and press ← / → (Home and End jump).</p>
+<div class="deck" id="deck-stage" tabindex="0" aria-roledescription="slide deck" aria-label="Pilot pitch. Use left and right arrow keys to change slides.">
+<div data-slide role="group" aria-roledescription="slide" aria-label="1 of 4"><h3>Borrow it, don't buy it</h3><p>Tidepool lends 40 shared tools to one street. Most drills are used for 13 minutes in their lifetime.*</p></div>
+<div data-slide role="group" aria-roledescription="slide" aria-label="2 of 4" hidden><h3>The problem</h3><p class="big">38 %</p><p>of loans came back late in the paper-sign-out trial.*</p></div>
+<div data-slide role="group" aria-roledescription="slide" aria-label="3 of 4" hidden><h3>The pilot</h3><ul><li>Calendar slots instead of a queue</li><li>Text reminder a day before due</li><li>Six weeks, 25 members</li></ul></div>
+<div data-slide role="group" aria-roledescription="slide" aria-label="4 of 4" hidden><h3>The ask</h3><p>Two volunteer hours a week and a spare shelf in the community room.</p><p><small>* Illustrative figures.</small></p></div>
+</div>
+<div class="row" style="margin-top:.8rem"><button type="button" id="deck-prev">← Previous</button><span id="deck-count" aria-live="polite"></span><button type="button" id="deck-next">Next →</button></div>
+</section>
+
+<section id="research" class="card" aria-labelledby="research-h">
+<div class="sec-head"><h2 id="research-h">Explore the reminder research</h2><button type="button" class="ghost" data-download="research" aria-label="Download the research example as standalone HTML">Download example</button></div>
+<p class="kicker">Question: why do tools come back late? Choose how deep to go, then play with the toy model.</p>
+<div class="row" role="group" aria-label="Explanation depth">
+<button type="button" data-depth="short" aria-pressed="true">In one line</button>
+<button type="button" data-depth="explain" aria-pressed="false">Explain</button>
+<button type="button" data-depth="reasoning" aria-pressed="false">Show the reasoning</button>
+</div>
+<div class="split">
+<div class="panel" aria-live="polite">
+<div data-depth-panel="short"><p>Mostly people forget, not that they refuse; a timely reminder fixes about half of it.</p></div>
+<div data-depth-panel="explain" hidden><p>In the trial, late borrowers usually returned within a day of being asked. That pattern points at memory, not reluctance. A reminder sent before the due date gives people time to plan the drop-off.</p></div>
+<div data-depth-panel="reasoning" hidden><ol><li>Late returns clustered on weekdays after weekend loans.</li><li>82 % of late tools came back within 24 h of a nudge.*</li><li>So the delay is mostly attention; lead time on reminders should matter.</li><li>Caveat: a 25-person trial cannot rule out seasonal effects.</li></ol></div>
+</div>
+<div class="panel">
+<label for="research-lead"><strong>Reminder lead time</strong> (hours before due)</label>
+<input type="range" id="research-lead" min="0" max="72" step="6" value="24">
+<p><output id="research-out" for="research-lead"></output></p>
+<details><summary>How the toy model works</summary><p>Late share = 38 % − 20 % × (1 − e<sup>−h/24</sup>). It is a made-up curve for teaching, with diminishing returns beyond a day.</p></details>
+</div>
+</div>
+</section>
+
+<section id="report" class="card" aria-labelledby="report-h">
+<div class="sec-head"><h2 id="report-h">Check the evidence in the pilot report</h2><button type="button" class="ghost" data-download="report" aria-label="Download the report example as standalone HTML">Download example</button></div>
+<p class="kicker">Pilot results (illustrative). Filter by how well each finding is supported; open the evidence to check it.</p>
+<div class="row"><label for="report-filter">Show</label><select id="report-filter"><option value="all">All findings</option><option value="verified">Verified</option><option value="partial">Partly supported</option><option value="unknown">Unknown</option></select><span id="report-count" aria-live="polite"></span></div>
+<div class="table-wrap"><table><caption>Pilot findings, weeks 3–6</caption>
+<thead><tr><th scope="col">Finding</th><th scope="col">Status</th><th scope="col">Evidence</th></tr></thead>
+<tbody id="report-rows">
+<tr data-status="verified"><td>Late returns fell from 38 % to 21 %.</td><td><span class="pill ok">Verified</span></td><td><details><summary>2 sources</summary><ul><li>Loan log export, 112 loans</li><li>Shelf volunteer tally sheets</li></ul></details></td></tr>
+<tr data-status="verified"><td>Calendar slots had no double bookings.</td><td><span class="pill ok">Verified</span></td><td><details><summary>1 source</summary><ul><li>Overlap check run on every hold</li></ul></details></td></tr>
+<tr data-status="partial"><td>Members prefer texts to email reminders.</td><td><span class="pill warn">Partly supported</span></td><td><details><summary>1 source, small sample</summary><ul><li>Exit survey, 11 of 25 replied</li></ul></details></td></tr>
+<tr data-status="unknown"><td>Whether the ladder is used safely.</td><td><span class="pill muted">Unknown</span></td><td><details><summary>No evidence yet</summary><p>Nobody observed ladder use; the plan is a short safety card.</p></details></td></tr>
+<tr data-status="unknown"><td>Demand beyond this one street.</td><td><span class="pill muted">Unknown</span></td><td><details><summary>No evidence yet</summary><p>Only pilot members could reserve.</p></details></td></tr>
+</tbody></table></div>
+<h3 style="margin-top:1rem">Open unknowns</h3>
+<ul><li>Seasonality: the pilot ran in spring only.</li><li>Damage rate: two incidents is too few to estimate.</li></ul>
+</section>
+
+<section id="editor" class="card" aria-labelledby="editor-h">
+<div class="sec-head"><h2 id="editor-h">Edit the loan settings and export your changes</h2><button type="button" class="ghost" data-download="editor" aria-label="Download the editor example as standalone HTML">Download example</button></div>
+<p class="kicker">Adjust the shelf settings. Export produces JSON containing only what you changed, ready to copy.</p>
+<form id="editor-form" class="form-grid">
+<label>Shelf name <input name="shelfName" value="Elm Street Tool Shelf"></label>
+<label>Default loan length (days) <input name="loanDays" type="number" min="1" max="14" required value="7"></label>
+<label>Reminder <select name="reminder"><option value="none">None</option><option value="1d" selected>1 day before due</option><option value="3d">3 days before due</option></select></label>
+<label>Waitlist cap: <output id="editor-cap">3</output><input name="waitlistCap" type="range" min="0" max="10" value="3"></label>
+<label class="check"><input name="lateFees" type="checkbox"> Charge late fees</label>
+<label class="check"><input name="publicCatalog" type="checkbox" checked> Public catalog</label>
+</form>
+<p id="editor-pending" aria-live="polite">No changes yet.</p>
+<div class="row"><button type="button" id="editor-export" class="primary">Export changes</button><button type="button" id="editor-copy" aria-disabled="true">Copy JSON</button><button type="button" id="editor-reset">Reset settings</button></div>
+<p><label for="editor-output"><strong>Exported changes (JSON)</strong></label></p>
+<textarea id="editor-output" rows="9" readonly placeholder="Select “Export changes” to produce the JSON."></textarea>
+<p id="editor-status" role="status"></p>
+</section>
+</main>
+<script>
+(() => {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const press = (btns, on) => btns.forEach((b) => b.setAttribute("aria-pressed", String(b === on)));
+  const group = (sel, fn) => { const btns = $$(sel); btns.forEach((b) => b.addEventListener("click", () => { press(btns, b); fn(b); })); return btns; };
+  const off = (b, yes) => b.setAttribute("aria-disabled", String(yes));
+
+  $$("[data-download]").forEach((btn) => btn.addEventListener("click", () => {
+    const id = btn.dataset.download, root = document.documentElement.cloneNode(true);
+    root.querySelectorAll("main > section").forEach((s) => { if (s.id !== id) s.remove(); });
+    root.querySelectorAll("#toc, [data-download]").forEach((n) => n.remove());
+    const title = root.querySelector("main h2").textContent;
+    root.querySelector("title").textContent = title + " · Tidepool";
+    root.querySelector("h1").textContent = "Tidepool tool library";
+    root.querySelector(".lede").remove();
+    root.querySelector(".skip").textContent = "Skip to the example";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["<!doctype html>\n" + root.outerHTML], { type: "text/html" }));
+    a.download = `tidepool-${id}.html`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }));
+
+  const AXES = ["Ease of building", "Fairness", "Fit for weekend projects"];
+  const PLAN = {
+    queue: { t: "A · First-come queue", s: "One queue per tool; the next member is texted when it comes back.", m: [4, 2, 2], r: ["Popular tools get long, unpredictable waits", "No way to plan a weekend project"] },
+    slots: { t: "B · Calendar slots", s: "Members book a 2–7 day window on each tool's calendar.", m: [3, 4, 5], r: ["Needs a no-show rule", "The calendar view is the largest build item"], rec: true },
+    lottery: { t: "C · Weekly lottery", s: "Requests collect all week; a Sunday draw assigns tools.", m: [2, 5, 2], r: ["Too slow for urgent repairs", "Hard to explain why you lost"] },
+  };
+  const planOut = $("#plan-detail");
+  if (planOut) {
+    const show = (k) => {
+      const p = PLAN[k];
+      planOut.innerHTML = `<h3>${esc(p.t)}${p.rec ? ' <span class="pill ok">Recommended</span>' : ""}</h3><p>${esc(p.s)}</p><dl class="meters">${AXES.map((ax, i) => `<dt>${ax}</dt><dd><meter min="0" max="5" value="${p.m[i]}"></meter> ${p.m[i]} of 5</dd>`).join("")}</dl><h4>Risks</h4><ul>${p.r.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
+    };
+    group("#plan [data-option]", (b) => show(b.dataset.option));
+    const start = $("#plan [data-option][aria-pressed=true]");
+    show(start ? start.dataset.option : "slots");
+  }
+
+  const NOTES = {
+    n1: [2, "Any existing hold rejects the request, even for other dates. Check whether the date ranges overlap instead."],
+    n2: [4, "addDays should use the shelf's time zone; evening loans otherwise end a day early."],
+    n3: [5, "This guard runs after the dates are computed. Move it to the top and return an error the app can show."],
+    n4: [7, "Nice: the confirmation reuses notify(), so it respects each member's mute setting."],
+  };
+  const SEV = { blocking: "bad", suggestion: "warn", praise: "ok" };
+  const noteOut = $("#review-note");
+  if (noteOut) {
+    const btns = $$("#code-review [data-note]");
+    btns.forEach((b) => b.addEventListener("click", () => {
+      const [line, text] = NOTES[b.dataset.note], sev = b.dataset.sev;
+      btns.forEach((x) => { x.setAttribute("aria-pressed", String(x === b)); x.closest("li").classList.toggle("hl", x === b); });
+      noteOut.innerHTML = `<p><span class="pill ${SEV[sev]}">${sev}</span> Line ${line}</p><p>${esc(text)}</p>`;
+    }));
+    $("#review-filter").addEventListener("change", (e) => {
+      btns.forEach((b) => { b.hidden = e.target.checked && b.dataset.sev !== "blocking"; });
+      if (btns.some((b) => b.hidden && b.getAttribute("aria-pressed") === "true")) btns.find((b) => !b.hidden).click();
+    });
+  }
+
+  const SPEC = {
+    comfortable: "Default for browsing: 20 px padding, description visible, full-width 44 px Reserve button.",
+    compact: "For long lists on phones: one row, description hidden, Reserve keeps its 44 px tap target.",
+    contrast: "High-contrast theme: black surface, 3 px white border, yellow action. Text contrast is at least 15:1.",
+  };
+  const preview = $("#design-preview");
+  if (preview) {
+    const comparison = $("#design-comparison");
+    const set = (v) => {
+      preview.parentElement.hidden = v === "all";
+      comparison.hidden = v !== "all";
+      if (v === "all") {
+        comparison.replaceChildren();
+        $$("#design [data-variant]").filter((b) => b.dataset.variant !== "all").forEach((b) => {
+          const item = document.createElement("div"), heading = document.createElement("h3");
+          heading.textContent = b.textContent;
+          item.dataset.look = b.dataset.variant;
+          item.append(heading, preview.querySelector("article").cloneNode(true));
+          comparison.append(item);
+        });
+      } else {
+        preview.dataset.look = v;
+        $("#design-spec").textContent = SPEC[v];
+      }
+    };
+    group("#design [data-variant]", (b) => set(b.dataset.variant));
+    set($("#design [data-variant][aria-pressed=true]").dataset.variant);
+  }
+
+  const screens = $$("#prototype [data-screen]");
+  if (screens.length) {
+    const steps = $$("#proto-steps li"), back = $("#proto-back"), next = $("#proto-next");
+    const labels = ["Next", "Next", "Reserve", "Start over"];
+    let at = 0;
+    const go = (i) => {
+      at = i;
+      screens.forEach((s, j) => { s.hidden = j !== i; });
+      steps.forEach((s, j) => (j === i ? s.setAttribute("aria-current", "step") : s.removeAttribute("aria-current")));
+      off(back, i === 0 || i === 3);
+      next.textContent = labels[i];
+      const tool = $("#prototype input[name=tool]:checked").value, days = $("#proto-days").value;
+      $$("#prototype [data-summary]").forEach((p) => { p.textContent = `${tool} for ${days} days, pickup Saturday from shelf B.`; });
+      $("#proto-status").textContent = `Step ${i + 1} of 4: ${steps[i].textContent}`;
+    };
+    back.addEventListener("click", () => { if (back.getAttribute("aria-disabled") !== "true") go(at - 1); });
+    next.addEventListener("click", () => go(at === 3 ? 0 : at + 1));
+    go(0);
+  }
+
+  const NODES = {
+    app: ["Member app", "Phone-first web app where members browse, reserve and cancel."],
+    api: ["Lending API", "Single source of rules: overlap checks, loan limits and late flags."],
+    db: ["Holds DB", "Stores tools, holds and returns. Volunteers export it weekly."],
+    admin: ["Shelf console", "Tablet at the shelf for check-out and check-in by volunteers."],
+    jobs: ["Reminder job", "Runs hourly, finds loans due soon and queues reminders."],
+    sms: ["SMS relay", "Sends the reminder texts; the only part that leaves the building."],
+  };
+  const nodeOut = $("#node-detail");
+  if (nodeOut) {
+    const nodes = $$("#diagram [data-node]"), edges = $$("#diagram [data-edge]");
+    const select = (id) => {
+      const near = [];
+      edges.forEach((e) => {
+        const [a, b] = e.dataset.edge.split(" "), on = a === id || b === id;
+        e.classList.toggle("on", on);
+        if (on) near.push(a === id ? b : a);
+      });
+      nodes.forEach((n) => { n.setAttribute("aria-pressed", String(n.dataset.node === id)); n.classList.toggle("near", near.includes(n.dataset.node)); });
+      nodeOut.innerHTML = `<h3>${esc(NODES[id][0])}</h3><p>${esc(NODES[id][1])}</p><p>Connected to:</p><div class="row">${near.map((k) => `<button type="button" class="ghost" data-goto="${k}">${esc(NODES[k][0])}</button>`).join("")}</div>`;
+    };
+    nodes.forEach((n) => n.addEventListener("click", () => select(n.dataset.node)));
+    nodeOut.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-goto]");
+      if (b) { const id = b.dataset.goto; select(id); $(`#diagram [data-node="${id}"]`).focus(); }
+    });
+    select("api");
+  }
+
+  const slides = $$("#deck [data-slide]");
+  if (slides.length) {
+    const prev = $("#deck-prev"), next = $("#deck-next");
+    let at = 0;
+    const show = (i) => {
+      at = Math.max(0, Math.min(slides.length - 1, i));
+      slides.forEach((s, j) => { s.hidden = j !== at; });
+      off(prev, at === 0); off(next, at === slides.length - 1);
+      $("#deck-count").textContent = `Slide ${at + 1} of ${slides.length}`;
+    };
+    prev.addEventListener("click", () => show(at - 1));
+    next.addEventListener("click", () => show(at + 1));
+    $("#deck").addEventListener("keydown", (e) => {
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: slides.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault(); show(to);
+    });
+    show(0);
+  }
+
+  const depthPanels = $$("#research [data-depth-panel]");
+  if (depthPanels.length) {
+    group("#research [data-depth]", (b) => depthPanels.forEach((p) => { p.hidden = p.dataset.depthPanel !== b.dataset.depth; }));
+    const lead = $("#research-lead"), out = $("#research-out");
+    const model = () => {
+      const h = Number(lead.value), late = 38 - 20 * (1 - Math.exp(-h / 24));
+      out.textContent = `${h} h before due → about ${Math.round(late)} % late (toy model)`;
+    };
+    lead.addEventListener("input", model); model();
+  }
+
+  const rows = $$("#report-rows tr[data-status]");
+  if (rows.length) {
+    const filter = $("#report-filter");
+    const apply = () => {
+      let n = 0;
+      rows.forEach((r) => { const show = filter.value === "all" || r.dataset.status === filter.value; r.hidden = !show; n += show ? 1 : 0; });
+      $("#report-count").textContent = `Showing ${n} of ${rows.length} findings`;
+    };
+    filter.addEventListener("change", apply); apply();
+  }
+
+  const form = $("#editor-form");
+  if (form) {
+    const output = $("#editor-output"), status = $("#editor-status"), copy = $("#editor-copy");
+    const fields = () => Array.from(form.elements).filter((el) => el.name);
+    const initial = (el) => el.type === "checkbox" ? el.defaultChecked
+      : el.tagName === "SELECT" ? (Array.from(el.options).find((o) => o.defaultSelected) || el.options[0]).value : el.defaultValue;
+    const current = (el) => (el.type === "checkbox" ? el.checked : el.value);
+    const typed = (el, v) => (el.type === "number" || el.type === "range" ? Number(v) : v);
+    const changes = () => {
+      const out = {};
+      fields().forEach((el) => { const a = initial(el), b = current(el); if (a !== b) out[el.name] = { from: typed(el, a), to: typed(el, b) }; });
+      return out;
+    };
+    const update = () => {
+      output.value = "";
+      off(copy, true);
+      status.textContent = "";
+      $("#editor-cap").textContent = form.elements.waitlistCap.value;
+      const n = Object.keys(changes()).length;
+      $("#editor-pending").textContent = n ? `${n} changed setting${n === 1 ? "" : "s"} ready to export.` : "No changes yet.";
+    };
+    form.addEventListener("input", update);
+    form.addEventListener("change", update);
+    form.addEventListener("submit", (e) => e.preventDefault());
+    $("#editor-export").addEventListener("click", () => {
+      if (!form.reportValidity()) { status.textContent = "Set a loan length from 1 to 14 days."; return; }
+      const diff = changes(), n = Object.keys(diff).length;
+      const text = JSON.stringify({ format: "tidepool.settings-changes/v1", illustrative: true, changes: diff }, null, 2);
+      output.value = text;
+      off(copy, false);
+      let msg = `Exported ${n} change${n === 1 ? "" : "s"}.`;
+      if (typeof window.utpExport === "function") {
+        window.utpExport(text);
+        msg += " Review the draft beside your UTP note.";
+      }
+      status.textContent = msg;
+    });
+    copy.addEventListener("click", () => {
+      if (!output.value) { status.textContent = "Export first, then copy."; return; }
+      output.select();
+      const done = () => { status.textContent = "JSON copied to the clipboard."; };
+      const manual = () => { status.textContent = document.execCommand("copy") ? "JSON copied to the clipboard." : "JSON selected; press Ctrl+C or ⌘C to copy."; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(output.value).then(done, manual);
+      else manual();
+    });
+    $("#editor-reset").addEventListener("click", () => { form.reset(); update(); status.textContent = "Settings reset to their defaults."; });
+    update();
+  }
+})();
+</script>
+</body>
+</html>
