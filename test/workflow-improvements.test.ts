@@ -839,6 +839,8 @@ test("Idea 6: actionable browser Keep/Switch on applied defaults, level-1 notice
     assert.match(digest.title, /UTP notices · Catalog App: Export cleanup/);
     assert.ok(String(digest.body_md).includes(String(n3.id)));
     assert.match(String(digest.body_md), /utp reverse/);
+    assert.ok(digest.body_md.includes(`utp show ${digest.review_id}`));
+    assert.match(digest.body_md, /Review history/);
   } finally {
     await svc.close();
   }

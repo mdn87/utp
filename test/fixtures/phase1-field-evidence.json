@@ -116,5 +116,18 @@
     "priorReversalShown": true,
     "recordedAskingLevel": 1,
     "reason": "The reviewer had already chosen the permanent protected inbox. Updating adapter instructions implements that choice."
+  },
+  "followUpClarity": {
+    "observedAt": "2026-12-04T05:59:05.068519+00:00",
+    "after": "2026-11-26T05:51:12.596Z",
+    "scope": "Later questions across registered working projects. Notices and historical backfills are excluded. The original field sample is reported separately.",
+    "projects": 9,
+    "questionCards": 36,
+    "cardsRated": 3,
+    "clear": 2,
+    "neededMore": 1,
+    "clearPercent": 66.7,
+    "targetPercent": 80,
+    "channel": "review-page"
   }
 }

@@ -12,7 +12,8 @@ import { randomBytes, randomInt } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { answerValue, reviewMarkdown, type ReviewView } from "../cli/render.js";
 import { followUpCard, matchesHistory, previousDecision, type FollowUpSource, type HistoryCard, type HistoryReview } from "./review-history.js";
-import { isRevisitOutcome, revisitText, type EarlierDecision, type RevisitRecord } from "./revisit.js";
+import { pinRevisitTarget, isRevisitOutcome, revisitText, type EarlierDecision, type RevisitRecord } from "./revisit.js";
+import { needsEvidencePage } from "./attachment.js";
 import { BALLOT_OPTIONS, isSealedBallot, normalizeBlind, publicJudgment, revealJudgment } from "./blind.js";
 import { interpretChat, laterCorrection, withinListedScope, type ChatTurn } from "./conversation.js";
 import { checkRequest, intentFailure, reviewRequestsHash, validReviewIntent, validTaskTitle } from "./check.js";
@@ -949,14 +950,14 @@ export class Engine {
     const questions = items.filter((k) => this.revs.get(k)?.body.kind !== "notice").length;
     const needsVerified = items.some((k) => {
       const body = this.revs.get(k)?.body;
-      return body !== undefined && body.level === 3 && (body.kind === "approve" || body.options?.some((o) => !!o.authorization));
+      return body !== undefined && body.level === 3 && (body.kind === "approve" || !!body.sealed_ballot || body.options?.some((o) => !!o.authorization));
     });
     const digest = questions === 0 && delivery.digest === true;
-    const hasMediaJudge = items.some((k) => {
-      const b = this.revs.get(k)?.body;
-      return b?.kind === "judge" && b.blind?.candidates.some((c) => "data" in c.artifact);
+    const needsPage = items.some(k => {
+      const body = this.revs.get(k)!.body;
+      return body.sealed_ballot || needsEvidencePage(body);
     });
-    const route = digest ? "morning-report" : (questions >= 3 || hasMediaJudge) ? "review-page" : "conversation";
+    const route = digest ? "morning-report" : (questions >= 3 || needsPage) ? "review-page" : "conversation";
     const defaults = digest ? [] : [...this.revs.values()].flatMap((rev): DefaultNotice[] => {
       if (!rev.default_notice_pending || !rev.default_application) return [];
       const grant = this.mustGrant(rev.default_application.grant);
@@ -2449,7 +2450,7 @@ export class Engine {
     if (!this.isLogged(target)) {
       return { code: EXIT.NOT_ALLOWED, message: "a revisit needs an answered or applied decision, or a delivered level-1 decision recorded with utp decide" };
     }
-    return { ...body, revisit: { ...body.revisit, decision: target.key }, related: [...new Set([...(body.related ?? []), target.id])] };
+    return pinRevisitTarget(body, target.id, target.revision);
   }
 
   private isOpen(r: Rev): boolean {

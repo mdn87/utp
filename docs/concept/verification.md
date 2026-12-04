@@ -97,6 +97,21 @@ Phase 1 ends when all of these hold:
 Later phases' exit criteria are in the concept's build-phase table and get
 the same treatment when their phase starts.
 
+## Rich review results
+
+A reviewer saved a four-card blind ballot. In a separate production review,
+the reviewer completed an on-device step and returned its observed result on
+the presented revision. Both answers came through the protected reviewer page.
+
+The renderer tests cover all nine delivered kinds. They open the same cards in
+Markdown, terminal review and the browser, then check each card against the
+Claude, Codex (synchronous and asynchronous) and Antigravity dialog contracts.
+When a dialog cannot carry the decision it returns a complete fallback.
+Protected files open on the review page. A morning-report notice names the
+full review, and protected history retains the original steps and evidence.
+The native dialog checks exercise the adapter payloads and revision bindings.
+[Renderer tests](../../test/cli.test.ts) · [Rich review tests](../../test/phase2-rich-review.test.ts)
+
 ## Measures
 
 To reproduce the Phase 1 counts, pass the anonymized `requests` and `reviews`
@@ -104,6 +119,14 @@ arrays, the UTC `fieldStart` and the verified `taskCount` as one JSON object
 on standard input to `node scripts/phase1-field-counts.mjs`. It prints aggregate
 counts. Each review's `pushReceipts` comes from the delivery provider. If that
 evidence is missing, the total is reported as unknown.
+
+The original field sample contained 13 questions and received no clarity
+ratings. A December 4 follow-up covered all nine registered working projects
+in the local checkouts. Across 36 later questions, three received voluntary
+ratings on the protected page. Two were clear and one needed more. That is
+66.7% of rated questions against the 80% target. Further measurements use
+feedback people choose to give during ordinary reviews.
+[Field counts](../../test/fixtures/phase1-field-evidence.json)
 
 | Measure | Definition | Source | Baseline |
 |---|---|---|---|

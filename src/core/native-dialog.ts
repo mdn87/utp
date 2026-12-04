@@ -8,6 +8,9 @@
 // stable option IDs, and a pre-selecting dialog is NEVER used for a card with
 // a recommendation (including recommended approvals, narrowings, or declines).
 
+import { needsEvidencePage } from "./attachment.js";
+import { earlierCard } from "./review-history.js";
+import { isSealedBallot } from "./blind.js";
 import { contextMarkdown, reviewMarkdown, type RequestView, type ReviewView } from "../cli/render.js";
 import { EXIT, type OptionSpec, type RequestBody } from "./types.js";
 
@@ -240,15 +243,15 @@ export function projectReviewToDialog(review: ReviewView, caps: DialogCapabiliti
   const preselects = surface.preselectsOption || caps.preselectsOption === true;
   const openCards = review.items.filter((c) => c.current && c.body.kind !== "notice"
     && ["queued", "presented", "default_claimed"].includes(c.status));
-  const hasMediaJudge = openCards.some((c) => c.body.kind === "judge" && c.body.previews?.some((p) => "data" in p));
-  const hasLevel3 = openCards.some((c) => c.body.level === 3 && (cardHasAuthorization(c.body) || c.body.kind === "judge"));
-  const fallback: DialogProjection["fallback"] = (openCards.length >= 3 || hasMediaJudge)
+  const needsPage = review.items.some(c => c.current && ["queued", "presented", "default_claimed"].includes(c.status) && needsEvidencePage(c.body));
+  const hasLevel3 = openCards.some((c) => c.body.level === 3 && (cardHasAuthorization(c.body) || isSealedBallot(c.body)));
+  const fallback: DialogProjection["fallback"] = (openCards.length >= 3 || needsPage)
     ? "review-page"
     : hasLevel3 ? "terminal" : "markdown";
   const fallback_markdown = reviewMarkdown(review);
   const reasons: DialogRefusal[] = [];
 
-  if (caps.available === false || caps.interactive === false) {
+  if (!Object.hasOwn(DIALOG_SURFACES, `${caps.platform}:${surface.tool}`) || caps.available === false || caps.interactive === false) {
     reasons.push({ code: "unavailable", message: `${surface.tool} is unavailable or non-interactive in this session.` });
   }
   if (openCards.length === 0) {
@@ -290,7 +293,7 @@ export function projectReviewToDialog(review: ReviewView, caps: DialogCapabiliti
         message: `${surface.tool} pre-selects an option and must never be used for a card with a recommendation (${b.kind}). Fall back to Markdown or terminal review with options and recommendation unchanged.`,
       });
     }
-    if (["handoff", "accept", "assumptions", "judge"].includes(b.kind)) {
+    if (isSealedBallot(b) || ["handoff", "accept", "assumptions"].includes(b.kind)) {
       reasons.push({
         code: "unsupported_kind",
         card: ref,
@@ -305,6 +308,7 @@ export function projectReviewToDialog(review: ReviewView, caps: DialogCapabiliti
       });
     }
     const dropped = droppedFields(card);
+    if (earlierCard(review.follow_up, b)) dropped.push("earlier decision");
     if (dropped.length) {
       reasons.push({
         code: "drops_content",

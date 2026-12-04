@@ -7,7 +7,7 @@ import { EXIT, type Actor, type ClarificationRequest, type Disposition, type OpR
 import { cardHasAuthorization, comparisonScriptHash, editReviewHtml, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
 import { linkKey, ReviewLinks, token } from "./review-links.js";
 import { acceptanceDraftHash, acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
-import { sendComparisonAttachment, sendGoalAttachment } from "./attachments.js";
+import { sendCardAttachment, sendGoalAttachment } from "./attachments.js";
 import type { Service } from "./service.js";
 
 const reviewPath = /^\/review\/([A-Za-z0-9_-]{32})(?:\/evidence\/(R-[A-Za-z0-9-]+)@([1-9]\d*)\/(\d{1,5})(?:\/(\d{1,5}))?)?$/;
@@ -277,7 +277,7 @@ export class ReviewPages {
         return sendHtml(response, 409, page("Review changed", "<h1>Open the current review to see its evidence.</h1>"));
       }
       const card = cards.find(item => item?.id === route[2] && item?.revision === Number(route[3]));
-      if (route[5] === undefined) return sendComparisonAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]));
+      if (route[5] === undefined) return sendCardAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]));
       return sendGoalAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]), Number(route[5]));
     }
     if (entry.mode === "edit") {

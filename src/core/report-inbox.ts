@@ -22,7 +22,7 @@ export function writeNoticeDigest(dir: string, project: string, digest: NoticeDi
   const temp = path.join(staging, `${name}-${randomBytes(6).toString("hex")}`);
   const body_md = digest.notices.map(({ id, title, consequence }) =>
     `- **${redactText(title)}**${id ? ` (\`${id}\`)` : ""}\n\n  ${redactText(consequence)}${id ? `\n\n  To reverse: \`utp reverse ${id} --file reason.json\`` : ""}`,
-  ).join("\n\n");
+  ).join("\n\n") + `\n\nRead the full review with \`utp show ${digest.review}\`. For original files, open Review history in the protected inbox and search for \`${digest.review}\`.`;
   const title = digest.project_name && digest.task_title
     ? `UTP notices · ${redactText(digest.project_name)}: ${redactText(digest.task_title)}`
     : digest.project_name

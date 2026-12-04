@@ -146,7 +146,8 @@ test("a frozen choice accepts one verified option and preserves the first note",
     const issued = await s.agent("ask", { body: card });
     assert.equal(issued.code, 0);
     const ref = `${issued.id}@1`;
-    await s.agent("flush", { review: issued.review_id });
+    const prepared = await s.agent("flush", { review: issued.review_id });
+    assert.equal(prepared.route, "review-page");
     await s.agent("presented", { review: issued.review_id, channel: "terminal-review" });
     const send = (args: Record<string, unknown>) => s.agent("answer", { id: ref, value: "a", channel: "terminal-review", ...args });
     assert.notEqual((await send({ channel: "cli" })).code, 0);

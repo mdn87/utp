@@ -1,3 +1,5 @@
+import type { RequestBody } from "./types.js";
+
 /** References travel with the review. File bytes stay in the producing project's store. */
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const mediaTypes = new Map(Object.entries({
@@ -20,4 +22,13 @@ export function parseAttachmentSource(source: string): { digest: string; name: s
     if (mediaType && encodeURIComponent(name) === match[2]) return { digest: match[1]!, name, mediaType };
   } catch { /* An old or malformed reference stays plain text. */ }
   return undefined;
+}
+
+/** Both the stored judge and its anonymous reviewer view can contain media. */
+export function needsEvidencePage(body: RequestBody): boolean {
+  const attached = (item: { source: string }) => Boolean(parseAttachmentSource(item.source));
+  return Boolean(body.previews?.some(p => "data" in p)
+    || body.blind?.candidates.some(c => "data" in c.artifact)
+    || body.evidence?.some(attached)
+    || body.goals?.some(g => g.evidence.some(attached)));
 }

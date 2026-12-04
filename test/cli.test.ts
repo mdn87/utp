@@ -14,7 +14,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../src/server/http.js";
 import { createToken } from "../src/server/tokens.js";
-import type { RequestBody } from "../src/core/types.js";
+import { DIALOG_SURFACES, projectReviewToDialog } from "../src/core/native-dialog.js";
+import type { ReviewView } from "../src/cli/render.js";
+import { KINDS, type RequestBody } from "../src/core/types.js";
 
 const CLI = fileURLToPath(new URL("../src/cli/main.js", import.meta.url));
 
@@ -661,15 +663,23 @@ test("export removes private details and checks public files before publication"
   }
 });
 
-test("all seven templates keep their review context and decision content across three views", async () => {
+test("all delivered kinds retain their decision context across Markdown, terminal, page and supported dialogs", async () => {
   const data = mkdtempSync(path.join(tmpdir(), "utp-data-"));
   const svc = await startServer({ dataDir: data, port: 0 });
   const o = { cwd: repo(), home: mkdtempSync(path.join(tmpdir(), "utp-home-")) };
-  const kinds = ["choose", "approve", "handoff", "clarify", "accept", "assumptions", "notice"];
+  const kinds = KINDS;
   try {
     const connected = await utp(["connect", svc.url], { ...o, input: createToken(data, "test") });
     assert.equal(connected.code, 0);
     assert.equal((await utp(["init"], o)).code, 0);
+    const earlier = JSON.parse((await utp(["new", "clarify"], o)).stdout);
+    earlier.question = "Which index was used in the first edition?";
+    writeFileSync(path.join(o.cwd, "earlier.json"), JSON.stringify(earlier));
+    const prior = JSON.parse((await utp(["ask", "earlier.json", "--json"], o)).stdout);
+    assert.equal(prior.code, 0);
+    assert.equal((await utp(["flush"], o)).code, 0);
+    assert.equal((await utp(["presented", prior.review_id], o)).code, 0);
+    assert.equal((await utp(["answer", prior.id, "--option", earlier.options[0].id], o)).code, 0);
     const ids: Record<string, string> = {};
     const requests: RequestBody[] = [];
     let reviewId = "";
@@ -686,6 +696,7 @@ test("all seven templates keep their review context and decision content across 
         card.previews = [{ label: "Sample entry", text: "Map index" }];
       }
       if (kind === "clarify") card.depends_on = ["order"];
+      if (kind === "revisit") card.revisit!.decision = prior.id;
       if (kind === "accept") card.depends_on = [ids.approve + "@1"];
       writeFileSync(file, JSON.stringify(card));
       requests.push(card);
@@ -700,6 +711,10 @@ test("all seven templates keep their review context and decision content across 
       scope_delta: { narrowed: [{ item: "Print edition", reason: "The digital edition has its own index." }],
         deferred: [{ item: "Cover design", reason: "The title is still open." }],
         added: [{ item: "Index proof", reason: "The printer asked for a sample." }] } };
+    const changed = requests.map(card => card.kind === "revisit"
+      ? { ...card, revisit: { ...card.revisit, change: "An unrelated second edition." } } : card);
+    writeFileSync(path.join(o.cwd, "changed.json"), JSON.stringify({ review: { intent, requests: changed } }));
+    assert.equal((await utp(["flush", reviewId, "--intent", "changed.json"], o)).code, 19);
     writeFileSync(path.join(o.cwd, "batch.json"), JSON.stringify({ review: { intent, requests } }));
     const flushed = await utp(["flush", reviewId, "--intent", "batch.json"], o);
     assert.equal(flushed.code, 0, flushed.stdout + flushed.stderr);
@@ -724,6 +739,8 @@ test("all seven templates keep their review context and decision content across 
       "the action", "what it acts on", "the smaller scope", "the state after",
       "the person", "where to run it", "the shell to use", "what success looks like", "needs a shell check",
       "step-1", "goal-1", "partly covered", "Describe what you observed.", "Where to verify it", "observed",
+      "Candidate A", "Candidate B", "Preview of the first candidate.", "Preview of the second candidate.",
+      earlier.question, "What the earlier decision rested on.", "What is different now.",
       "assumption-1", "What it changes in the plan.", ...Object.values(ids).map(id => id + "@1")];
     for (const [surface, output] of Object.entries({ markdown: reopened.stdout, terminal: terminal.stdout, browser })) {
       for (const detail of required) assert.ok(output.includes(detail), `${surface} omitted ${detail}`);
@@ -731,9 +748,26 @@ test("all seven templates keep their review context and decision content across 
       assert.ok(output.includes(`order (${ids.choose}@1) · ${requests[0]!.question}`), surface + " omitted a named dependency");
       assert.ok(output.includes(`${ids.approve}@1 · ${requests[1]!.question}`), surface + " omitted a pinned dependency");
     }
-    const reviewed = await utp(["review"], { ...o, input: "a\nno\ndone\nObserved the test result\n/\n  Use both readings.  \npartly\nchange\n  Revised assumption  \n" });
+    for (const card of (prepared as ReviewView).items) {
+      for (const surface of Object.values(DIALOG_SURFACES)) {
+        const single = { ...prepared, items: [card] };
+        const dialog = projectReviewToDialog(single, surface);
+        const id = surface.tool + "/" + card.body.kind;
+        const visible = dialog.eligible ? [dialog.preamble_markdown, JSON.stringify(dialog.payload)].join(" ") : dialog.fallback_markdown;
+        for (const value of [intent.asked, card.body.question, ...(card.body.options ?? []).flatMap(o => [o.label, o.consequence])]) {
+          assert.ok(visible.includes(value), id + " omitted " + value);
+        }
+        if (dialog.eligible) {
+          assert.equal(dialog.binding?.cards[0]?.ref, card.id + "@" + card.revision, id);
+        } else {
+          assert.ok(dialog.reasons.length, id);
+          assert.ok(visible.includes(card.id + "@" + card.revision), id);
+        }
+      }
+    }
+    const reviewed = await utp(["review"], { ...o, input: "a\nno\ndone\nObserved the test result\n/\n  Use both readings.  \npartly\nchange\n  Revised assumption  \na\nChoice for this example.\nkeep\n" });
     assert.equal(reviewed.code, 0, reviewed.stdout + reviewed.stderr);
-    assert.match(reviewed.stdout, /Saved 6 answers/);
+    assert.match(reviewed.stdout, /Saved 8 answers/);
     for (const [kind, item, answer, detail] of [
       ["handoff", "step-1", "done", "Observed the test result"],
       ["accept", "goal-1", "partly", undefined],

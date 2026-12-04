@@ -73,7 +73,7 @@ function revisionBannerHtml(diff: RevisionDiff): string {
   return `<aside class="revision-banner" aria-label="Revision changes"><p class="banner-title">Updated from rev ${diff.from_revision} &rarr; rev ${diff.to_revision}</p><ul>${bullets.join("")}</ul></aside>`;
 }
 
-function itemDetailHtml(body: RequestBody, itemId: string, evidencePath?: string): string {
+export function itemDetailHtml(body: RequestBody, itemId: string, evidencePath?: string): string {
   if (body.kind === "handoff") {
     const step = body.steps?.find((s) => s.id === itemId);
     if (!step) return "";
@@ -349,8 +349,9 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     for (const explanation of waiverNotes(b, shared)) parts.push(notice(explanation));
     if (b.kind === "choose" && b.evidence?.length && review.evidencePath) {
       parts.push(comparisonEvidenceHtml(b.evidence, n => `${review.evidencePath}/${item.id}@${item.revision}/${n}`, true));
-    } else {
-      for (const evidence of b.evidence ?? []) parts.push(notice(`${evidence.claim} (${evidence.kind}, ${evidence.source}, ${evidence.date})`));
+    } else if (b.evidence?.length) {
+      parts.push(goalEvidenceHtml(b.evidence, review.evidencePath
+        ? n => `${review.evidencePath}/${item.id}@${item.revision}/${n}` : undefined));
     }
     if (b.kind !== "notice") {
       for (const [n, prompt] of itemPrompts(b).entries()) {

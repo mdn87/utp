@@ -1,5 +1,7 @@
 // Markdown for people: request cards, reviews, and short result summaries.
 
+import { needsEvidencePage } from "../core/attachment.js";
+import { isSealedBallot } from "../core/blind.js";
 import type { BlindReveal } from "../core/blind.js";
 import type { AcceptanceGoal, Actor, AnswerRecord, ClarificationRequest, DefaultNotice, Grant, OpResult, RequestBody, ReviewIntent } from "../core/types.js";
 import type { RevisionDiff } from "../core/diff.js";
@@ -150,15 +152,19 @@ export function cardMarkdown(v: RequestView, mark?: string, review?: ReviewView)
   for (const dependency of dependencyLabels(b, review?.items, review?.resolved_dependencies)) out.push(`Depends on ${dependency}`, "");
   const terms = Object.entries(b.glossary ?? {});
   if (terms.length) out.push("Terms on this card:", "", ...terms.map(([t, d]) => `- **${t}**: ${d}`), "");
-  for (const preview of Array.isArray(b.previews) ? b.previews : []) {
-    const reviewId = review?.id ?? v.review_id;
+  const reviewId = review?.id ?? v.review_id;
+  for (const preview of b.previews ?? []) {
     out.push(`**${preview.label}**`, "");
     if ("text" in preview) out.push(preview.text.split(/\r?\n/).map(line => "    " + line).join("\n"), "");
-    else if (b.kind === "judge") {
-      out.push(reviewId ? `Open this blind preview on the review page with \`utp page ${reviewId}\`.`
-        : "View this preview on the review page.", "");
-    } else out.push(reviewId ? `Open the image on the review page with \`utp page ${reviewId}\`.`
-      : `The image data is in \`utp show ${v.id}@${v.revision} --json\`.`, "");
+  }
+  if (needsEvidencePage(b)) {
+    if (reviewId && v.current && ["queued", "presented", "default_claimed"].includes(v.status)) {
+      out.push(`Open the original evidence with \`utp page ${reviewId}\`.`, "");
+    } else if (reviewId) {
+      out.push(`For the original evidence, open Review history in your protected inbox and search for \`${reviewId}\`.`, "");
+    } else {
+      out.push("Open this card's review in the protected inbox for its original evidence.", "");
+    }
   }
   if (b.options?.length) {
     out.push("| Option | What happens |", "|---|---|");
@@ -178,6 +184,11 @@ export function cardMarkdown(v: RequestView, mark?: string, review?: ReviewView)
     out.push(`**${step.id}** · ${step.actor} on ${step.machine} using ${step.shell}`, "",
       step.command, "", `Expect ${step.expected_result}. ${step.tested ? "Tested in this shell." : "This step needs a shell check."}`,
       step.why_person, ...(step.agent_next ? [`Agent does next: ${step.agent_next}`] : []), "");
+  }
+  if (b.sealed_ballot) {
+    out.push("The first choice saved on the review page or in your interactive terminal is final.", "");
+    if (b.sealed_ballot.note_limit) out.push(`Optional study note (up to ${b.sealed_ballot.note_limit} characters).`, "");
+    if (b.sealed_ballot.repeat_test) out.push("You can also mark this workload for another test.", "");
   }
   if (Array.isArray(b.goals)) out.push(...goalLines(b.goals));
   for (const item of Array.isArray(b.assumptions) ? b.assumptions : []) {
@@ -262,8 +273,9 @@ export function reviewMarkdown(review: ReviewView, mode: "presentation" | "histo
   const out = [`## Review ${review.id}: ${count} card${count === 1 ? "" : "s"}`, ""];
   out.push(contextMarkdown(review.intent), "");
   if (review.default_notices?.length) out.push(...review.default_notices.map(defaultNoticeMarkdown), "");
-  if (cards.some(c => c.body.kind !== "notice" && ["queued", "presented", "default_claimed"].includes(c.status))) {
-    out.push("Reply with the card letter and your choice, for example \"A: b\". Your own words work too.", "");
+  if (cards.some(c => c.body.kind !== "notice" && !c.body.sealed_ballot && ["queued", "presented", "default_claimed"].includes(c.status))) {
+    out.push("Reply with the card letter and your choice, for example \"A: b\"."
+      + (cards.every(c => !isSealedBallot(c.body)) ? " Your own words work too." : ""), "");
   }
   if (cards.some(c => c.body.kind === "judge")) {
     out.push("For a blind comparison, choose a listed option. You can add a short reason.", "");
