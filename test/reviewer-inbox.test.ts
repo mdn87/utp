@@ -8,6 +8,7 @@ import path from "node:path";
 import { Engine } from "../src/core/engine.js";
 import { handleReviewerInbox, inboxLabel } from "../src/server/reviewer-inbox.js";
 import { ReviewPages } from "../src/server/review-page.js";
+import { handleHistory } from "../src/server/history-page.js";
 import { putAttachment } from "../src/server/attachments.js";
 import { Service, type ProjectInfo } from "../src/server/service.js";
 
@@ -69,6 +70,37 @@ test("protected history replays the saved goal, file and batch duration without 
   assert.equal((await visit(previewPath.replace("@1", "@2"))).status, 404);
   assert.equal((await visit(evidence, {}, new URLSearchParams())).status, 404);
   assert.deepEqual(engine.run("show", { id: review }, actor).review, before);
+});
+
+test("protected history reopens anonymous choose evidence by its pinned revision", async t => {
+  const service = new Service(mkdtempSync(path.join(tmpdir(), "utp-history-comparison-")));
+  t.after(() => service.close());
+  const actor = { machine: "fixture", session: "comparison-history" };
+  const id = (service.global("project.create", { name: "Comparison" }, actor)!.project as ProjectInfo).id;
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFLsAAAAASUVORK5CYII=";
+  const upload = putAttachment(service.storesDir, id, { name: "anonymous.png", data: png });
+  const engine = service.engine(id) as Engine;
+  const card = engine.run("ask", { body: { kind: "choose", category: "approach", question: "Which anonymous candidate?",
+    why_now: "The comparison needs a choice.", options: [{ id: "a", label: "A", consequence: "Use A." }, { id: "b", label: "B", consequence: "Use B." }],
+    evidence: [{ claim: "Candidate A", kind: "observed", source: String(upload.source), date: "2026-12-03" }],
+    stakes: { reversibility: "easy" }, level: 2, level_reason: "Easy to change." } }, actor);
+  const review = engine.run("flush", {}, actor).review_id as string;
+  assert.equal(engine.run("presented", { review, channel: "fixture" }, actor).code, 0);
+  assert.equal(engine.run("answer", { id: card.id, value: "a", channel: "fixture" }, actor).code, 0);
+  const pages = new ReviewPages(new URL("https://reviews.example.test"), service, Date.now, true);
+  let status = 0, html = "";
+  const response = { writeHead(code: number) { status = code; }, end(content: string | Buffer) { html = content.toString(); } } as unknown as ServerResponse;
+  await handleHistory({ url: `/history/${id}/${review}`, method: "GET", headers: { host: pages.origin.host } } as IncomingMessage,
+    response, service, pages, async () => undefined, actor, () => "Comparison");
+  const evidence = `/history/${id}/${review}/evidence/${card.id}@1/0`;
+  assert.equal(status, 200);
+  assert.ok(html.includes(evidence));
+  let file = "";
+  const fileResponse = { writeHead(code: number) { status = code; }, end(content: string | Buffer) { file = content.toString(); } } as unknown as ServerResponse;
+  await handleHistory({ url: evidence, method: "GET", headers: { host: pages.origin.host } } as IncomingMessage,
+    fileResponse, service, pages, async () => undefined, actor, () => "Comparison");
+  assert.equal(status, 200);
+  assert.equal(file, Buffer.from(png, "base64").toString());
 });
 
 test("old metadata named after a detached commit hash shows the repository basename", () => {

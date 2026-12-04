@@ -2,7 +2,7 @@
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const mediaTypes = new Map(Object.entries({
   txt: "text/plain", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
-  pdf: "application/pdf", mp3: "audio/mpeg", wav: "audio/wav", mp4: "video/mp4",
+  pdf: "application/pdf", mp3: "audio/mpeg", wav: "audio/wav", mp4: "video/mp4", zip: "application/zip",
 }));
 
 export function attachmentMediaType(name: unknown): string | undefined {

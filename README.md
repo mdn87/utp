@@ -54,7 +54,9 @@ and copy the returned `source` into the goal's `evidence` entry. The reviewer
 can open that file from the card or its entry in protected review history.
 Each file can be up to 8 MiB. A project holds up to 128 MiB and 256 distinct
 files. Store larger originals with the producer. Review pages reference
-attachments separately so opening the card does not load the file.
+attachments separately from the card text.
+
+A producer that has already assigned anonymous labels can keep those labels on a level-three, one-way design choice. Set `sealed_ballot` to an object with `note_limit` (0–10,000 characters) and optionally `repeat_test: true`. The first verified choice and note are final. Put original, already-anonymized files in the card’s top-level `evidence`. The protected page displays up to two images or videos together and offers full-size originals. ZIP files download for offline inspection. The producer keeps the method key until the entire study ballot is sealed.
 
 On a level-two acceptance card the browser can restore unsaved choices and
 notes on reload in the same tab. The reader can clear the draft or preview

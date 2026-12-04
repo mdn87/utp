@@ -1,3 +1,4 @@
+import { isSealedBallot } from "../core/blind.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ReviewView } from "../cli/render.js";
 import { ballotContent, Engine, type BrowserAnswer } from "../core/engine.js";
@@ -6,16 +7,18 @@ import { EXIT, type Actor, type ClarificationRequest, type Disposition, type OpR
 import { cardHasAuthorization, comparisonScriptHash, editReviewHtml, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
 import { linkKey, ReviewLinks, token } from "./review-links.js";
 import { acceptanceDraftHash, acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
-import { sendGoalAttachment } from "./attachments.js";
+import { sendComparisonAttachment, sendGoalAttachment } from "./attachments.js";
 import type { Service } from "./service.js";
 
-const reviewPath = /^\/review\/([A-Za-z0-9_-]{32})(?:\/evidence\/(R-[A-Za-z0-9-]+)@([1-9]\d*)\/(\d{1,5})\/(\d{1,5}))?$/;
+const reviewPath = /^\/review\/([A-Za-z0-9_-]{32})(?:\/evidence\/(R-[A-Za-z0-9-]+)@([1-9]\d*)\/(\d{1,5})(?:\/(\d{1,5}))?)?$/;
 export const answerable = (status: string): boolean => ["queued", "presented", "default_claimed"].includes(status);
 
 export function sendHtml(response: ServerResponse, code: number, html: string, cookie?: string, allowVideoScript = false): void {
   const hashes = [allowVideoScript ? comparisonScriptHash : "", html.includes(acceptanceDraftTag) ? acceptanceDraftHash : ""]
     .filter(Boolean).map(hash => `'sha256-${hash}'`);
-  const csp = ["default-src 'none'", "style-src 'unsafe-inline'", "img-src data:", ...(allowVideoScript ? ["media-src data:"] : []),
+  const originalMedia = html.includes('<section class="attachment-comparison compare"');
+  const csp = ["default-src 'none'", "style-src 'unsafe-inline'", originalMedia ? "img-src data: 'self'" : "img-src data:",
+    ...(originalMedia ? ["media-src data: 'self'"] : allowVideoScript ? ["media-src data:"] : []),
     ...(hashes.length ? [`script-src ${hashes.join(" ")}`] : []), "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'"].join("; ");
   response.writeHead(code, {
     "content-type": "text/html; charset=utf-8",
@@ -58,12 +61,12 @@ function parseBatchForm(view: ReviewView, form: URLSearchParams, nowMs: number):
       feedback: form.get(`feedback-${index}`) || undefined,
     };
     const action = form.get(`action-${index}`)?.trim() ?? "";
-    if (card.body.kind === "judge") {
+    if (isSealedBallot(card.body)) {
       const choice = form.get(`choice-${index}`)?.trim() ?? "";
       const a = form.get(`rating-a-${index}`)?.trim() ?? "";
       const b = form.get(`rating-b-${index}`)?.trim() ?? "";
       const repeat = form.get(`repeat-${index}`)?.trim() ?? "";
-      const reason = form.get(`reason-${index}`)?.trim() || undefined;
+      const reason = form.get(`${card.body.kind === "judge" ? "reason" : "note"}-${index}`)?.trim() || undefined;
       const anyFilled = !!(choice || a || b || repeat || reason || ref.sureness || ref.feedback);
       if (!anyFilled) {
         pendingCards.push({ index, card });
@@ -274,6 +277,7 @@ export class ReviewPages {
         return sendHtml(response, 409, page("Review changed", "<h1>Open the current review to see its evidence.</h1>"));
       }
       const card = cards.find(item => item?.id === route[2] && item?.revision === Number(route[3]));
+      if (route[5] === undefined) return sendComparisonAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]));
       return sendGoalAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]), Number(route[5]));
     }
     if (entry.mode === "edit") {
@@ -379,11 +383,11 @@ export class ReviewPages {
         const pinnedItems = entry.items
           .map((ref) => shown.items.find((card) => card.id === ref.id && card.revision === ref.revision))
           .filter((card): card is NonNullable<typeof card> => card !== undefined);
-        const judgeItems = pinnedItems.filter((c) => c.body.kind === "judge");
-        if (judgeItems.length) {
+        const sealedItems = pinnedItems.filter((c) => isSealedBallot(c.body));
+        if (sealedItems.length) {
           const parsed = parseBatchForm({ ...shown, items: pinnedItems }, form, this.now());
           const savedMap = new Map(receipt.answers.map((a) => [`${a.id}@${a.revision}`, ballotContent(a.answer)]));
-          const mismatch = !!parsed.error || judgeItems.some((jc) => {
+          const mismatch = !!parsed.error || sealedItems.some((jc) => {
             const k = `${jc.id}@${jc.revision}`;
             const savedBallot = savedMap.get(k) ?? (jc.answer ? ballotContent(jc.answer) : undefined);
             if (!savedBallot) return false;
@@ -505,7 +509,7 @@ export class ReviewPages {
 
   private editFormLink(project: string, reviewId: string, review: ReviewView): string {
     if (!this.hasInbox) return "";
-    const editable = review.items.some((c) => c.current && c.body.kind !== "judge" && (c.status === "answered" || c.status === "granted"));
+    const editable = review.items.some((c) => c.current && !isSealedBallot(c.body) && (c.status === "answered" || c.status === "granted"));
     if (!editable) return "";
     return `<form method="post" action="/edit/${encodeURIComponent(project)}/${encodeURIComponent(reviewId)}" class="form-actions"><button type="submit" class="button-secondary">Edit or withdraw answers (before work begins)</button></form>`;
   }

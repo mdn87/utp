@@ -127,6 +127,8 @@ export interface RequestBody {
   assumptions?: AssumptionItem[];
   previews?: RequestPreview[];
   blind?: BlindComparison;
+  /** Original choices in an already-anonymous study. The first verified selection is final. */
+  sealed_ballot?: { note_limit: number; repeat_test?: true };
   revisit?: RevisitSpec;
   stakes: { reversibility: "easy" | "costly" | "one_way" };
   level: 0 | 1 | 2 | 3;

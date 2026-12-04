@@ -13,7 +13,7 @@ const digestName = /^[a-f0-9]{64}$/;
 /** Called after the service opens the project's engine and acquires its single-writer lock. */
 export function putAttachment(storesDir: string, project: string, args: Record<string, unknown>): OpResult {
   const { name, data } = args;
-  if (typeof name !== "string" || !attachmentMediaType(name)) return { code: EXIT.CHECK_FAILED, message: "Use a named text, image, PDF, audio or MP4 file." };
+  if (typeof name !== "string" || !attachmentMediaType(name)) return { code: EXIT.CHECK_FAILED, message: "Use a named text, image, PDF, audio, MP4 or ZIP file." };
   if (typeof data !== "string" || !data.length || data.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) {
     return { code: EXIT.CHECK_FAILED, message: "An evidence file must contain 1 byte to 8 MiB." };
   }
@@ -54,6 +54,17 @@ export function readAttachment(storesDir: string, project: string, source: strin
 /** Only a source named by a pinned goal is eligible. Callers establish reviewer access first. */
 export function sendGoalAttachment(res: ServerResponse, storesDir: string, project: string, card: RequestView | undefined, goal: number, evidence: number): void {
   const source = card?.body.kind === "accept" ? card.body.goals?.[goal]?.evidence[evidence]?.source : undefined;
+  sendEvidenceFile(res, storesDir, project, source);
+}
+
+/** Only top-level evidence on a pinned choose card is eligible for a comparison attachment. */
+export function sendComparisonAttachment(res: ServerResponse, storesDir: string, project: string,
+  card: RequestView | undefined, evidence: number): void {
+  const source = card?.body.kind === "choose" ? card.body.evidence?.[evidence]?.source : undefined;
+  sendEvidenceFile(res, storesDir, project, source);
+}
+
+function sendEvidenceFile(res: ServerResponse, storesDir: string, project: string, source?: string): void {
   const file = source && readAttachment(storesDir, project, source);
   const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
     "content-security-policy": "default-src 'none'; sandbox; frame-ancestors 'none'; base-uri 'none'" };
@@ -62,7 +73,7 @@ export function sendGoalAttachment(res: ServerResponse, storesDir: string, proje
     res.end("This evidence file is unavailable. Return to the review to request an excerpt.");
     return;
   }
-  const disposition = file.mediaType === "application/pdf" ? "attachment" : "inline";
+  const disposition = ["application/pdf", "application/zip"].includes(file.mediaType) ? "attachment" : "inline";
   const name = encodeURIComponent(file.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16));
   res.writeHead(200, { ...headers, "content-type": file.mediaType, "content-length": file.bytes.length,
     "content-disposition": `${disposition}; filename*=UTF-8''${name}` });

@@ -1,3 +1,4 @@
+import { isSealedBallot } from "../core/blind.js";
 import { createHash, randomUUID } from "node:crypto";
 import { answerValue, cardMetadata, dependencyLabels, reviewContext, sharedFromIntent, type ReviewView } from "../cli/render.js";
 import { earlierCard, previousDecision } from "../core/review-history.js";
@@ -11,7 +12,7 @@ import { itemPrompts } from "../core/items.js";
 import { waiverNotes } from "../core/quality.js";
 import { CLARITY_FEEDBACK, SURENESS, type Actor, type AnswerRecord, type RequestBody } from "../core/types.js";
 import { reviewStyle, themeColor } from "./review-style.js";
-import { goalEvidenceHtml } from "./evidence-html.js";
+import { comparisonEvidenceHtml, goalEvidenceHtml, hasPairedVideos } from "./evidence-html.js";
 import { acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
 import { escapeText } from "./html-text.js";
 export { escapeText } from "./html-text.js";
@@ -27,7 +28,8 @@ const playComparisons = `document.addEventListener("click", (event) => {
 export const comparisonScriptHash = createHash("sha256").update(playComparisons).digest("base64");
 
 export const reviewHasVideoComparison = (review: ReviewView): boolean =>
-  review.items.some((item) => item.body.kind === "judge"
+  review.items.some((item) => (item.body.kind === "choose" && hasPairedVideos(item.body.evidence ?? []))
+    || item.body.kind === "judge"
     && (item.body.previews ?? []).some((p) => "media_type" in p && p.media_type === "video/mp4"));
 
 const KIND_LABELS: Record<string, string> = {
@@ -181,7 +183,7 @@ export function editReviewHtml(review: BrowserReview, token: string, returnLink:
     const ref = `${item.id}@${item.revision}`;
     const pin = cardPinControl(review.pinContext, item.id, item.revision, item.answer);
     const hasAuth = cardHasAuthorization(b);
-    const editable = b.kind !== "judge" && (item.status === "answered" || item.status === "granted");
+    const editable = !isSealedBallot(b) && (item.status === "answered" || item.status === "granted");
     const currentAnswer = item.answer ? answerValue(item.answer, b) : undefined;
     const noteText = item.answer?.note ? `<p class="muted">Note: ${escapeText(item.answer.note)}</p>` : "";
     if (!editable) {
@@ -195,7 +197,7 @@ export function editReviewHtml(review: BrowserReview, token: string, returnLink:
       const revealHtml = b.kind === "judge" && item.blind_reveal
         ? `<p class="muted">Candidate A: ${escapeText(item.blind_reveal.identities.a)} · Candidate B: ${escapeText(item.blind_reveal.identities.b)}</p>`
         : "";
-      const lockBadge = b.kind === "judge" && item.answer ? "Immutable blind ballot" : `Locked · ${item.status.replaceAll("_", " ")}`;
+      const lockBadge = isSealedBallot(b) && item.answer ? "Immutable blind ballot" : `Locked · ${item.status.replaceAll("_", " ")}`;
       return `<article class="locked-card"><h2>${escapeText(b.question)}</h2>${pin}
         <p class="card-badges"><span class="badge">${escapeText(lockBadge)}</span></p>
         ${currentAnswer ? `<p class="preserve"><strong>Recorded answer:</strong> ${escapeText(currentAnswer)}</p>${noteText}` : ""}
@@ -345,7 +347,11 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     if (b.notes) parts.push(notice(b.notes));
     if (b.narrowing_reason) parts.push(notice("Why the action cannot be split: " + b.narrowing_reason));
     for (const explanation of waiverNotes(b, shared)) parts.push(notice(explanation));
-    for (const evidence of b.evidence ?? []) parts.push(notice(`${evidence.claim} (${evidence.kind}, ${evidence.source}, ${evidence.date})`));
+    if (b.kind === "choose" && b.evidence?.length && review.evidencePath) {
+      parts.push(comparisonEvidenceHtml(b.evidence, n => `${review.evidencePath}/${item.id}@${item.revision}/${n}`, true));
+    } else {
+      for (const evidence of b.evidence ?? []) parts.push(notice(`${evidence.claim} (${evidence.kind}, ${evidence.source}, ${evidence.date})`));
+    }
     if (b.kind !== "notice") {
       for (const [n, prompt] of itemPrompts(b).entries()) {
         const detail = itemDetailHtml(b, prompt.id, review.evidencePath ? `${review.evidencePath}/${item.id}@${item.revision}/${n}` : undefined);
@@ -365,7 +371,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
           const defTag = b.default?.option === option.id ? ' <span class="badge badge-default">Default if unanswered</span>' : "";
           return `<label class="option"><input type="radio" name="choice-${index}" value="${escapeText(option.id)}"${checked(`choice-${index}`, option.id)}><span><strong>${escapeText(option.label)}</strong> <small class="muted">(${escapeText(option.id)})</small>${recTag}${defTag}<br>${escapeText(option.consequence)}${scope ? "<br>" + scope : ""}${next ? "<br>" + next : ""}</span></label>`;
         });
-        if (!hasAuth && b.kind !== "judge") {
+        if (!hasAuth && !isSealedBallot(b)) {
           optionRows.push(`<label class="option"><input type="radio" name="choice-${index}" value="__custom__"${checked(`choice-${index}`, "__custom__")}><span><strong>Your own answer</strong><br>Use the text box below instead of a listed option.</span></label>`);
         }
         parts.push('<fieldset><legend>Choose an option</legend>', ...optionRows, "</fieldset>");
@@ -393,13 +399,17 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
           ${chipGroup(`rating-b-${index}`, "Rate Candidate B", scores)}
           ${chipGroup(`repeat-${index}`, "Would you run this test again?", [["yes", "Yes"], ["no", "No"]])}</div>`,
           `<label>Reason (optional) <textarea name="reason-${index}" rows="3">${field(`reason-${index}`)}</textarea></label>`);
+      } else if (b.sealed_ballot) {
+        const limit = b.sealed_ballot.note_limit;
+        if (b.sealed_ballot.repeat_test) parts.push(`<label class="option"><input type="checkbox" name="repeat-${index}" value="yes"${checked(`repeat-${index}`, "yes")}> Test this workload again</label>`);
+        if (limit) parts.push(`<label>Optional study note (up to ${limit} characters)<textarea name="note-${index}" maxlength="${limit}" rows="2">${field(`note-${index}`)}</textarea></label>`);
       } else if (hasAuth) {
         parts.push(`<label>Propose a different scope or ask a question (withholds approval — agent revises before acting)<textarea name="custom-${index}" rows="2">${field(`custom-${index}`)}</textarea></label>`);
       } else {
         parts.push(`<label>Your own answer <textarea name="custom-${index}" rows="2">${field(`custom-${index}`)}</textarea></label>`);
         parts.push(`<label>Optional note for the agent (keeps your chosen option) <textarea name="note-${index}" rows="2">${field(`note-${index}`)}</textarea></label>`);
       }
-      if (b.kind !== "judge") {
+      if (!isSealedBallot(b)) {
         const actionChoices: [string, string][] = [
           ["", "Answer now or leave open"],
           ["hide", "Hide until tomorrow"],

@@ -41,7 +41,7 @@ Setup       serve [--data <dir>] [--host <addr>] [--port <n>] [--review-origin <
             link <project-id>
 Requests    new <choose|approve|handoff|clarify|accept|assumptions|notice|judge|revisit> [--file <path>]
             check <file>
-            attach <evidence-file>       (returns a source for an acceptance goal)
+            attach <evidence-file>       (returns a protected source; .zip is download-only, 8 MiB max)
             closeout <report.json> [--keep-notices]
             closeout-hook               (Claude Code hook JSON on standard input)
             consider <decision.json>
@@ -413,7 +413,7 @@ async function main(argv: string[]): Promise<number> {
     case "attach": {
       const file = need(rest[0], "an evidence file");
       const name = path.basename(file);
-      if (!attachmentMediaType(name)) throw new CliError(EXIT.CHECK_FAILED, "Use a .txt, .png, .jpg, .jpeg, .webp, .pdf, .mp3, .wav or .mp4 file.");
+      if (!attachmentMediaType(name)) throw new CliError(EXIT.CHECK_FAILED, "Use a .txt, .png, .jpg, .jpeg, .webp, .pdf, .mp3, .wav, .mp4 or .zip file.");
       const stat = statSync(file, { throwIfNoEntry: false });
       if (!stat?.isFile() || !stat.size || stat.size > MAX_ATTACHMENT_BYTES) throw new CliError(EXIT.CHECK_FAILED, "Choose a readable file between 1 byte and 8 MiB.");
       const { project } = projectFor();

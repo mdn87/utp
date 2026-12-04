@@ -19,6 +19,10 @@ export interface BlindReveal {
   recommendation?: "a" | "b";
 }
 
+export function isSealedBallot(body: RequestBody): boolean {
+  return body.kind === "judge" || (body.kind === "choose" && !!body.sealed_ballot);
+}
+
 export const BALLOT_OPTIONS = [
   { id: "a", label: "Candidate A", consequence: "Record A as your preference." },
   { id: "b", label: "Candidate B", consequence: "Record B as your preference." },

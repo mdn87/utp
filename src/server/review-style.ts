@@ -111,6 +111,11 @@ article, .empty {
 .item-card { padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; background: #0c1017; }
 .item-card legend { padding: 0 .35rem; }
 .item-evidence { margin: .35rem 0 .75rem; padding-inline-start: 1.2rem; color: var(--soft); overflow-wrap: anywhere; }
+.attachment-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin: .75rem 0; }
+.attachment-comparison figure { min-width: 0; margin: 0; }
+.attachment-comparison figcaption { margin-bottom: .35rem; color: var(--soft); }
+.attachment-comparison img, .attachment-comparison video { display: block; width: 100%; max-height: 24rem; object-fit: contain; background: var(--canvas); }
+.attachment-comparison a { margin-top: .35rem; }
 [hidden] { display: none !important; }
 .chip-group { margin: 0; }
 .chip-group legend { font-size: .85rem; font-weight: 600; color: var(--soft); margin-bottom: .4rem; }
@@ -248,6 +253,7 @@ a { display: inline-flex; align-items: center; min-height: 44px; color: var(--cy
 .locked-card { opacity: .9; }
 @media (max-width: 36rem) {
   button { width: 100%; }
+  .attachment-comparison { grid-template-columns: 1fr; }
 }
 @media (hover: hover) {
   button:hover, .option:hover { border-color: var(--cyan); background: #38d6ff1c; }
