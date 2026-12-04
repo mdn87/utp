@@ -13,7 +13,7 @@ import { EventEmitter } from "node:events";
 import { answerValue, reviewMarkdown, type ReviewView } from "../cli/render.js";
 import { followUpCard, matchesHistory, previousDecision, type FollowUpSource, type HistoryCard, type HistoryReview } from "./review-history.js";
 import { isRevisitOutcome, revisitText, type EarlierDecision, type RevisitRecord } from "./revisit.js";
-import { BALLOT_OPTIONS, normalizeBlind, publicJudgment, revealJudgment } from "./blind.js";
+import { BALLOT_OPTIONS, isSealedBallot, normalizeBlind, publicJudgment, revealJudgment } from "./blind.js";
 import { interpretChat, laterCorrection, withinListedScope, type ChatTurn } from "./conversation.js";
 import { checkRequest, intentFailure, reviewRequestsHash, validReviewIntent, validTaskTitle } from "./check.js";
 import { computeRevisionDiff } from "./diff.js";
@@ -514,7 +514,7 @@ export class Engine {
   }
 
   private preBeginEditable(rev: Rev, st: State): boolean {
-    return rev.body.kind !== "judge" && (st === "answered" || st === "granted") && !rev.remaining_scope && !rev.default_application;
+    return !isSealedBallot(rev.body) && (st === "answered" || st === "granted") && !rev.remaining_scope && !rev.default_application;
   }
 
   /** Pre-begin edit or withdraw for an answered or granted card (locks once execution begins). */
@@ -527,7 +527,7 @@ export class Engine {
     if (!this.preBeginEditable(rev, st)) {
       return {
         code: EXIT.NOT_ALLOWED,
-        message: rev.body.kind === "judge"
+        message: isSealedBallot(rev.body)
           ? "Blind ballots are immutable once saved."
           : `Work is already ${st}; answers lock once execution begins.`,
       };
@@ -1029,7 +1029,7 @@ export class Engine {
     }
     if (rev.body.kind === "notice") return { code: EXIT.NOT_ALLOWED, message: "notices need no answer" };
     const ref = { id: rev.id, revision: rev.revision };
-    if (rev.body.kind === "judge" && rev.answer) {
+    if (isSealedBallot(rev.body) && rev.answer) {
       const fixed = { code: EXIT.REVOKED, message: "this blind ballot has already been saved" };
       if (a.withdraw === true || a.hide_until !== undefined || a.clarify === true || a.channel === "conversation") return fixed;
       try {
@@ -1859,7 +1859,7 @@ export class Engine {
         r.reply_seq = e.seq;
         r.reply_presentation = d.presentation_id as string | undefined;
         this.acknowledge(r, d.presentation_id, e.at);
-        if ((d.chat_reply === true || d.clear_answer === true) && !(r.body.kind === "judge" && r.answer)) {
+        if ((d.chat_reply === true || d.clear_answer === true) && !(isSealedBallot(r.body) && r.answer)) {
           if (d.retain_answer !== true) delete r.answer;
           if (r.status === "granted") this.revoke(r);
           if (["granted", "answered", "hidden"].includes(r.status)) this.move(r, "presented", e.at);
@@ -2215,9 +2215,18 @@ export class Engine {
     const items = this.answerMap(a.items, "items");
     const details = this.answerMap(a.details, "details");
     const suppliedNote = optStr(a, "note");
-    const note = rev.body.kind === "judge" ? suppliedNote?.trim() || undefined : suppliedNote;
+    const note = isSealedBallot(rev.body) ? suppliedNote?.trim() || undefined : suppliedNote;
+    if (rev.body.sealed_ballot) {
+      if (!browser && a.channel !== "terminal-review") throw new UsageError("Use the review page or terminal reviewer for a sealed ballot.");
+      if (value === null || custom || disposition || items || details) throw new UsageError("Choose a listed ballot option.");
+      if ([...(note ?? "")].length > rev.body.sealed_ballot.note_limit) throw new UsageError("The note exceeds this ballot's limit.");
+    }
     let ratings: AnswerRecord["ratings"];
     let repeat_test: boolean | undefined;
+    if (rev.body.sealed_ballot?.repeat_test && a.repeat_test !== undefined) {
+      if (typeof a.repeat_test !== "boolean") throw new UsageError("repeat_test must be true or false");
+      repeat_test = a.repeat_test;
+    }
     if (rev.body.kind === "judge") {
       if (value === null || custom || disposition || items || details) {
         throw new UsageError("choose a listed ballot option");

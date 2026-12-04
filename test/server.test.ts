@@ -90,6 +90,78 @@ test("an evidence file requires the bound review, exact card revision, goal and 
   } finally { await s.svc.close(); }
 });
 
+test("anonymous choose evidence compares protected media and reopens from history", async () => {
+  const s = await service();
+  try {
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFLsAAAAASUVORK5CYII=", "base64");
+    const video = Buffer.from("synthetic MP4 evidence");
+    const archive = Buffer.from("synthetic ZIP evidence");
+    const uploads = await Promise.all([
+      s.agent("attachment.put", { name: "candidate-a.png", data: image.toString("base64") }),
+      s.agent("attachment.put", { name: "candidate-b.mp4", data: video.toString("base64") }),
+      s.agent("attachment.put", { name: "supporting.zip", data: archive.toString("base64") }),
+    ]);
+    assert.ok(uploads.every(upload => upload.code === 0));
+    const card = await s.agent("ask", { body: { ...body("Which anonymous result should ship?"), evidence: [
+      { claim: "Candidate A", kind: "observed", source: String(uploads[0]!.source), date: "2026-12-03" },
+      { claim: "Candidate B", kind: "observed", source: String(uploads[1]!.source), date: "2026-12-03" },
+      { claim: "Supporting archive", kind: "observed", source: String(uploads[2]!.source), date: "2026-12-03" },
+      { claim: "Original build receipt", kind: "observed", source: "records/build.txt", date: "2026-12-03" },
+    ] } });
+    const review = (await s.agent("flush")).review_id as string;
+    const pageUrl = String((await s.agent("review-page.prepare", { review })).url);
+    const page = await fetch(pageUrl);
+    const html = await page.text();
+    const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
+    const cardRef = `${card.id}@1`;
+    const imageUrl = `${pageUrl}/evidence/${cardRef}/0`;
+    const videoUrl = `${pageUrl}/evidence/${cardRef}/1`;
+    const zipUrl = `${pageUrl}/evidence/${cardRef}/2`;
+    const pagePath = new URL(pageUrl).pathname;
+    assert.match(html, /class="attachment-comparison compare"/);
+    assert.match(html, /Candidate A/);
+    assert.match(html, /Candidate B/);
+    assert.match(html, /records\/build\.txt/);
+    assert.ok(html.includes(`${pagePath}/evidence/${cardRef}/0`) && html.includes(`${pagePath}/evidence/${cardRef}/1`) && html.includes(`${pagePath}/evidence/${cardRef}/2`));
+    assert.ok(!html.includes("candidate-a.png") && !html.includes("candidate-b.mp4"));
+    assert.equal((await fetch(imageUrl, { headers: { cookie } })).headers.get("content-type"), "image/png");
+    assert.equal(await (await fetch(videoUrl, { headers: { cookie } })).text(), video.toString());
+    const zip = await fetch(zipUrl, { headers: { cookie } });
+    assert.equal(zip.headers.get("content-disposition")?.startsWith("attachment;"), true);
+    assert.equal((await fetch(`${pageUrl}/evidence/${cardRef}/3`, { headers: { cookie } })).status, 404);
+    assert.equal((await fetch(`${pageUrl}/evidence/${card.id}@2/0`, { headers: { cookie } })).status, 404);
+    const presentation = /name="presentation" value="([\w-]+)"/.exec(html)![1]!;
+    const saved = await fetch(pageUrl, { method: "POST", headers: { cookie, origin: s.svc.url,
+      "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ presentation, "choice-0": "a" }) });
+    assert.equal(saved.status, 200);
+  } finally { await s.svc.close(); }
+});
+
+test("a frozen choice accepts one verified option and preserves the first note", async () => {
+  const s = await service();
+  try {
+    const base = body();
+    const card = { ...base, category: "design", level: 3, stakes: { reversibility: "one_way" }, sealed_ballot: { note_limit: 8 } };
+    assert.notEqual((await s.agent("ask", { body: { ...card, level: 2 } })).code, 0);
+    const issued = await s.agent("ask", { body: card });
+    assert.equal(issued.code, 0);
+    const ref = `${issued.id}@1`;
+    await s.agent("flush", { review: issued.review_id });
+    await s.agent("presented", { review: issued.review_id, channel: "terminal-review" });
+    const send = (args: Record<string, unknown>) => s.agent("answer", { id: ref, value: "a", channel: "terminal-review", ...args });
+    assert.notEqual((await send({ channel: "cli" })).code, 0);
+    assert.notEqual((await send({ note: "longer than eight" })).code, 0);
+    assert.equal((await send({ note: "first" })).code, 0);
+    assert.equal((await send({ note: "first" })).code, 0);
+    assert.notEqual((await send({ value: "b" })).code, 0);
+    assert.notEqual((await s.agent("edit", { id: ref, channel: "terminal-review", withdraw: true })).code, 0);
+    const saved = (await s.agent("show", { id: ref })).request as { answer: { value: string; note: string } };
+    assert.equal(saved.answer.value, "a");
+    assert.equal(saved.answer.note, "first");
+  } finally { await s.svc.close(); }
+});
+
+
 async function service(dataDir = mkdtempSync(path.join(tmpdir(), "utp-svc-")), options?: Partial<ServeOptions>) {
   const svc: RunningService = await startServer({ dataDir, port: 0, maxWaitMs: 10_000, recheckMs: 200, ...options });
   const agent: ClientConfig = { server: svc.url, token: createToken(dataDir, "laptop") };

@@ -1,3 +1,5 @@
+import { isSealedBallot } from "../core/blind.js";
+import { parseAttachmentSource } from "../core/attachment.js";
 // `utp review`: the person answers prepared reviews in their own terminal.
 // Answers from an interactive terminal are recorded through the
 // terminal-review channel, which counts as a channel the agent doesn't
@@ -121,7 +123,8 @@ export async function runReview(project: string, io: ReviewIO, withFeedback = fa
         if (reviewId) write(reviewMarkdown(review, "history"));
         continue;
       }
-      if (items.some((card) => card.body.kind === "judge" && card.body.previews?.some((artifact) => "data" in artifact))) {
+      if (items.some((card) => (card.body.kind === "judge" && card.body.previews?.some((artifact) => "data" in artifact))
+        || (card.body.sealed_ballot && card.body.evidence?.some(item => parseAttachmentSource(item.source))))) {
         write(`Open review ${v.id} on the review page to compare its previews. Run utp page ${v.id} for the link.`);
         needsPage = true;
         continue;
@@ -172,7 +175,7 @@ export async function runReview(project: string, io: ReviewIO, withFeedback = fa
         const ids = (item.body.options ?? []).map((o) => o.id);
         for (;;) {
           const reply = await ask(`Answer ${letter(n)}: ${ids.length ? `an option (${ids.join(", ")}), ` : ""}`
-            + "? for clarification, " + (item.body.kind === "judge" ? "" : "/ for your own words, ")
+            + "? for clarification, " + (isSealedBallot(item.body) ? "" : "/ for your own words, ")
             + "h to hide until tomorrow, or Enter to skip: ");
           if (reply === null) break outer;
           if (reply === "") {
@@ -182,7 +185,7 @@ export async function runReview(project: string, io: ReviewIO, withFeedback = fa
           let args: Record<string, unknown>;
           if (reply === "?") {
             args = { clarify: true };
-          } else if (reply === "/" && item.body.kind !== "judge") {
+          } else if (reply === "/" && !isSealedBallot(item.body)) {
             const words = await ask("Your answer: ", true);
             if (!words?.trim()) {
               skipped += 1;
@@ -199,7 +202,12 @@ export async function runReview(project: string, io: ReviewIO, withFeedback = fa
             args = { hide_until: tomorrowMorning() };
           } else if (ids.includes(reply)) {
             args = { value: reply };
-            if (item.body.kind === "judge") {
+            if (item.body.sealed_ballot?.repeat_test) {
+              const again = await ask("Test this workload again? Type yes to select: ");
+              if (again === null) break outer;
+              args.repeat_test = again.toLowerCase() === "yes";
+            }
+            if (item.body.kind === "judge" || item.body.sealed_ballot?.note_limit) {
               const reason = await ask("Why did you choose this? Enter to skip: ");
               if (reason) args.note = reason;
             }

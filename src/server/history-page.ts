@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { reviewRequestsHash } from "../core/check.js";
-import { goalEvidenceHtml } from "./evidence-html.js";
-import { sendGoalAttachment } from "./attachments.js";
+import { comparisonEvidenceHtml, goalEvidenceHtml } from "./evidence-html.js";
+import { sendComparisonAttachment, sendGoalAttachment } from "./attachments.js";
 import { Engine } from "../core/engine.js";
 import { previousDecision, type HistoryReview } from "../core/review-history.js";
 import { EXIT, type Actor } from "../core/types.js";
@@ -29,6 +29,8 @@ function historyDetail(context: PinContext, saved: HistoryReview, view: ReviewVi
     const goals = body.kind === "accept" ? (body.goals ?? []).map((goal, i) =>
       `<section><h3>${escapeText(goal.goal)}</h3><p>Coverage: ${escapeText(goal.coverage.replaceAll("_", " "))}</p>${
         goalEvidenceHtml(goal.evidence, j => `${target}/evidence/${card.ref}/${i}/${j}`)}</section>`).join("") : "";
+    const comparisonEvidence = body.kind === "choose" && body.evidence?.length
+      ? comparisonEvidenceHtml(body.evidence, n => `${target}/evidence/${card.ref}/${n}`) : "";
     const previews = body.kind === "accept" ? (body.previews ?? []).map((preview, i) => "text" in preview
       ? `<figure><figcaption>${escapeText(preview.label)}</figcaption><pre>${escapeText(preview.text)}</pre></figure>`
       : `<p><a href="${target}/preview/${card.ref}/${i}" target="_blank" rel="noopener noreferrer">${escapeText(preview.label)} (original image, new tab)</a></p>`).join("") : "";
@@ -36,7 +38,7 @@ function historyDetail(context: PinContext, saved: HistoryReview, view: ReviewVi
     return `<article class="history-card" id="${escapeText(card.ref)}"><label class="history-pick"><input type="checkbox" name="card" value="${escapeText(card.ref)}"${checked.has(card.ref) ? " checked" : ""}>
       <strong>${escapeText(card.question)}</strong></label><p class="preserve">${escapeText(previousDecision(card))}</p>
       ${body.summary ? `<p class="muted">${escapeText(body.summary)}</p>` : ""}
-      ${goals}${previews ? `<details><summary>Original previews</summary>${previews}</details>` : ""}
+      ${goals}${comparisonEvidence}${previews ? `<details><summary>Original previews</summary>${previews}</details>` : ""}
       ${options ? `<details><summary>Original choices</summary><ul>${options}</ul></details>` : ""}
       ${cardPinControl(context, item.id, item.revision, item.answer)}</article>`;
   }).join("");
@@ -98,8 +100,10 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, s
     if (!saved?.cards.some(card => card.ref === route[5])) return missing();
     const shown = engine.run("show", { id }, actor).review as ReviewView;
     const item = shown.items.find(card => `${card.id}@${card.revision}` === route[5]);
-    if (route[4] === "evidence" && route[7] !== undefined)
+    if (route[4] === "evidence") {
+      if (route[7] === undefined) return sendComparisonAttachment(res, service.storesDir, project, item, Number(route[6]));
       return sendGoalAttachment(res, service.storesDir, project, item, Number(route[6]), Number(route[7]));
+    }
     const preview = item?.body.kind === "accept" ? item.body.previews?.[Number(route[6])] : undefined;
     if (route[4] !== "preview" || route[7] !== undefined || !preview || !("media_type" in preview)
       || !["image/png", "image/jpeg", "image/webp"].includes(preview.media_type)) return missing();

@@ -87,6 +87,15 @@ export function checkRequest(body: unknown, shared?: SharedContext): CheckFailur
   const options = Array.isArray(b.options) ? b.options : [];
   if (b.options !== undefined && !Array.isArray(b.options)) fail("S07-options", "Supply options as a list.");
   if (needsOptions && options.length < 2) fail("S07-options", "this kind needs at least two options");
+  if (b.sealed_ballot !== undefined) {
+    const limit = b.sealed_ballot?.note_limit;
+    if (b.kind !== "choose" || b.category !== "design" || b.level !== 3 || b.stakes?.reversibility !== "one_way"
+        || b.default || b.recommendation || b.skip_if || options.some(o => o?.authorization)
+        || (b.sealed_ballot?.repeat_test !== undefined && b.sealed_ballot.repeat_test !== true)
+        || typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0 || limit > 10000) {
+      fail("S31-blind-candidates", "Use sealed_ballot on a one-way level-3 design choice without a default, recommendation, authorization or skip rule. Set note_limit to 0–10000.");
+    }
+  }
   const ids = new Set<string>();
   for (const [i, o] of options.entries()) {
     if (!nonEmpty(o?.id) || !itemId.test(o.id)) fail("S08-option-id", `option ${i + 1} needs an id of letters, digits, - or _`);
