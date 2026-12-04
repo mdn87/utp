@@ -7,12 +7,69 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Engine } from "../src/core/engine.js";
 import { handleReviewerInbox, inboxLabel } from "../src/server/reviewer-inbox.js";
-import type { ReviewPages } from "../src/server/review-page.js";
+import { ReviewPages } from "../src/server/review-page.js";
+import { putAttachment } from "../src/server/attachments.js";
 import { Service, type ProjectInfo } from "../src/server/service.js";
 
 const project = (fields: Partial<ProjectInfo>): ProjectInfo =>
   ({ id: "prj-0123456789ab", created_at: "2026-01-01T00:00:00.000Z", ...fields });
 const hash = "3f9a1c0b7d2e4f6a8b9c0d1e2f3a4b5c6d7e8f90";
+
+test("protected history replays the saved goal, file and batch duration without changing the answer", async t => {
+  const service = new Service(mkdtempSync(path.join(tmpdir(), "utp-history-evidence-")));
+  t.after(() => service.close());
+  const actor = { machine: "fixture", session: "sample-review" };
+  const id = (service.global("project.create", { name: "Sample receipt" }, actor)!.project as ProjectInfo).id;
+  const engine = service.engine(id) as Engine;
+  const sample = "The receipt appeared once.";
+  const upload = putAttachment(service.storesDir, id, { name: "signed excerpt.txt", data: Buffer.from(sample).toString("base64") });
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFLsAAAAASUVORK5CYII=";
+  const card = engine.run("ask", { body: { kind: "accept", question: "Can you tell it arrived?", why_now: "A partial answer changes the wording.",
+    previews: [{ label: "Receipt copy", text: "Your message arrived." }, { label: "Receipt screenshot", media_type: "image/png", data: pixel }],
+    level: 2, level_reason: "The reader judges the message.", stakes: { reversibility: "easy" }, goals: [{ id: "receipt",
+      goal: "I can leave the page.", coverage: "covered", evidence: [{ kind: "observed", claim: "One confirmation appeared.",
+        source: upload.source, date: "2026-10-12" }] }] } }, actor);
+  assert.equal(card.code, 0, card.message);
+  const review = engine.run("flush", {}, actor).review_id;
+  const pages = new ReviewPages(new URL("https://reviews.example.test"), service, Date.now, true);
+  const opened = pages.prepare(id, actor, review, true);
+  const visit = async (url: string, headers: Record<string, string> = {}, form?: URLSearchParams) => {
+    let status = 0;
+    let body = "";
+    let meta: Record<string, string> = {};
+    const response = { writeHead(code: number, fields: Record<string, string>) { status = code; meta = fields; },
+      end(content: string | Buffer) { body = content.toString(); } } as unknown as ServerResponse;
+    const request = { url, method: form ? "POST" : "GET", headers: { host: pages.origin.host, ...headers } } as IncomingMessage;
+    await handleReviewerInbox(request, response, service, pages, async () => form?.toString());
+    return { status, body, meta };
+  };
+  const target = new URL(String(opened.url)).pathname;
+  const presented = await visit(target);
+  const token = /name="presentation" value="([\w-]+)"/.exec(presented.body)![1]!;
+  const saved = await visit(target, { cookie: presented.meta["set-cookie"]!.split(";")[0]!, origin: pages.origin.origin,
+    "content-type": "application/x-www-form-urlencoded" }, new URLSearchParams({ presentation: token, "item-0-0": "accepted" }));
+  assert.equal(saved.status, 200);
+  assert.match(saved.body, /Answers saved/);
+  const before = engine.run("show", { id: review }, actor).review;
+  const historyPath = `/history/${id}/${review}`;
+  const receipt = await visit(historyPath);
+  assert.equal(receipt.status, 200);
+  for (const value of ["I can leave the page.", "One confirmation appeared.", "signed excerpt.txt", "including interruptions", "accepted",
+    "Your message arrived.", "Receipt screenshot"]) {
+    assert.ok(receipt.body.includes(value), value);
+  }
+  const evidence = `${historyPath}/evidence/${card.id}@1/0/0`;
+  assert.ok(receipt.body.includes(evidence));
+  assert.equal((await visit(evidence)).body, sample);
+  assert.equal((await visit(evidence, { host: "elsewhere.invalid" })).status, 403);
+  assert.equal((await visit(evidence.replace("@1", "@2"))).status, 404);
+  const previewPath = `${historyPath}/preview/${card.id}@1/1`;
+  assert.ok(receipt.body.includes(previewPath) && !receipt.body.includes(pixel));
+  assert.equal((await visit(previewPath)).meta["content-type"], "image/png");
+  assert.equal((await visit(previewPath.replace("@1", "@2"))).status, 404);
+  assert.equal((await visit(evidence, {}, new URLSearchParams())).status, 404);
+  assert.deepEqual(engine.run("show", { id: review }, actor).review, before);
+});
 
 test("old metadata named after a detached commit hash shows the repository basename", () => {
   for (const name of [hash, hash.toUpperCase(), "a".repeat(40), "a".repeat(64)]) {

@@ -34,6 +34,7 @@ export interface RequestView {
 
 export interface ReviewView {
   id: string;
+  page_response_ms?: number;
   follow_up?: FollowUpSource;
   items: RequestView[];
   intent?: ReviewIntent;

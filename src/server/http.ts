@@ -9,6 +9,8 @@ import type { DeliveryAdapter } from "../core/delivery-adapter.js";
 import { Engine } from "../core/engine.js";
 import { EXIT, type Actor, type OpResult } from "../core/types.js";
 import { Service } from "./service.js";
+import { MAX_ATTACHMENT_BYTES } from "../core/attachment.js";
+import { putAttachment } from "./attachments.js";
 import { ReviewPages } from "./review-page.js";
 import { checkReviewerSocket, handleReviewerInbox, inboxLabel } from "./reviewer-inbox.js";
 import { ReviewDeliveries, type NotificationOptions } from "./review-delivery.js";
@@ -57,15 +59,15 @@ function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.end(text);
 }
 
-function readBody(req: http.IncomingMessage): Promise<string | undefined> {
+function readBody(req: http.IncomingMessage, limit = MAX_BODY): Promise<string | undefined> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
+        chunks.length = 0;
         resolve(undefined);
-        req.destroy();
         return;
       }
       chunks.push(c);
@@ -144,7 +146,8 @@ export async function startServer(opts: ServeOptions): Promise<RunningService> {
       await pages.handle(req, res, readBody);
       return;
     }
-    if (req.method !== "POST" || req.url !== "/v1/op") {
+    const attachmentUpload = req.url === "/v1/attachment";
+    if (req.method !== "POST" || (req.url !== "/v1/op" && !attachmentUpload)) {
       send(res, 404, { code: EXIT.NOT_FOUND, message: "the UTP service answers POST /v1/op" });
       return;
     }
@@ -154,9 +157,9 @@ export async function startServer(opts: ServeOptions): Promise<RunningService> {
       send(res, 401, { code: EXIT.OTHER, message: "token refused" });
       return;
     }
-    const text = await readBody(req);
+    const text = await readBody(req, attachmentUpload ? Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 4096 : MAX_BODY);
     if (text === undefined) {
-      send(res, 413, { code: EXIT.OTHER, message: "request body over 1 MiB" });
+      send(res, 413, { code: attachmentUpload ? EXIT.CHECK_FAILED : EXIT.OTHER, message: attachmentUpload ? "Evidence file exceeds 8 MiB." : "request body over 1 MiB" });
       return;
     }
     let body: OpBody;
@@ -168,6 +171,10 @@ export async function startServer(opts: ServeOptions): Promise<RunningService> {
     }
     const args = typeof body.args === "object" && body.args !== null && !Array.isArray(body.args)
       ? (body.args as Record<string, unknown>) : {};
+    if (attachmentUpload !== (body.op === "attachment.put")) {
+      send(res, 400, { code: EXIT.OTHER, message: "Use the evidence upload endpoint only for evidence files." });
+      return;
+    }
     if (typeof body.op !== "string" || (body.op_id !== undefined && typeof body.op_id !== "string")) {
       send(res, 400, { code: EXIT.OTHER, message: "op must be text, and op_id text when given" });
       return;
@@ -195,6 +202,10 @@ export async function startServer(opts: ServeOptions): Promise<RunningService> {
     const engine = service.engine(body.project);
     if (!(engine instanceof Engine)) {
       send(res, 200, engine);
+      return;
+    }
+    if (attachmentUpload) {
+      send(res, 200, putAttachment(service.storesDir, body.project, args));
       return;
     }
     if (opts.reportExport && body.op === "report.received") {

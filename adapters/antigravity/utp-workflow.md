@@ -61,6 +61,25 @@ card so that one option states what they wrote, and ask again.
 
 ## 2. Independent work, batching, and upfront channel routing
 
+For a substantial handoff, use an `accept` goal when the next action depends
+on the person's judgment. State the result they can inspect, what was
+actually tested, what remains uncertain, and what each answer changes. Put
+the shortest sufficient evidence first. Set its claim, kind, source, date and
+the goal's coverage. Keep the card and saved decision authoritative.
+
+For a source the reviewer can open, use a full-revision HTTPS GitHub file
+permalink. For material they need inside the protected review, attach an
+authorized excerpt with `utp attach <file> --json` and use its returned
+`source`. Keep original media at the producer. Keep generated review pages
+and assets outside routine agent searches and inspect a named file when the
+task needs it. This exclusion applies to generated artifacts only.
+
+After Save, run `utp resume <review-id> --json` and match the project, owner,
+card revision and answer before continuing. Review history preserves the
+goals and evidence. `utp show <review-id> --json` gives `page_response_ms`
+for elapsed batch time, including interruptions. Record whether a source
+opened or helped only when someone observed or reported it.
+
 - Queue questions with `utp ask <card.json>` (or `utp decide <decision.json>`),
   or stage a full multi-card batch file in one step with
   `utp stage <batch.json> [--flush]`. Each `UTP_SESSION` keeps its own open

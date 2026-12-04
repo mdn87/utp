@@ -1,0 +1,23 @@
+/** References travel with the review. File bytes stay in the producing project's store. */
+export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const mediaTypes = new Map(Object.entries({
+  txt: "text/plain", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
+  pdf: "application/pdf", mp3: "audio/mpeg", wav: "audio/wav", mp4: "video/mp4",
+}));
+
+export function attachmentMediaType(name: unknown): string | undefined {
+  if (typeof name !== "string" || !name || name.length > 150 || name.trim() !== name
+    || /[\\/:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(name)) return undefined;
+  return mediaTypes.get(/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "");
+}
+
+export function parseAttachmentSource(source: string): { digest: string; name: string; mediaType: string } | undefined {
+  const match = /^utp-attachment:([0-9a-f]{64})\/([^/?#]{1,1800})$/.exec(source);
+  if (!match) return undefined;
+  try {
+    const name = decodeURIComponent(match[2]!);
+    const mediaType = attachmentMediaType(name);
+    if (mediaType && encodeURIComponent(name) === match[2]) return { digest: match[1]!, name, mediaType };
+  } catch { /* An old or malformed reference stays plain text. */ }
+  return undefined;
+}

@@ -20,6 +20,76 @@ const body = (question = "Which parser should the import use?"): RequestBody => 
   stakes: { reversibility: "easy" }, level: 2, level_reason: "Easy to switch later.",
 });
 
+test("an authenticated agent can attach a file independently of a review and retry the same bytes", async () => {
+  const s = await service();
+  try {
+    const payload = { op: "attachment.put", project: s.project, args: { name: "phone proof.txt", data: Buffer.from("one receipt").toString("base64") } };
+    const upload = async (token: string, data = payload) => fetch(s.svc.url + "/v1/attachment", {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(data),
+    });
+    assert.equal((await upload("invalid")).status, 401);
+    const first = await (await upload(s.agentCfg.token)).json() as OpResult;
+    assert.equal(first.code, 0);
+    assert.match(String(first.source), /^utp-attachment:[0-9a-f]{64}\/phone%20proof\.txt$/);
+    const twice = await (await upload(s.agentCfg.token)).json() as OpResult;
+    assert.equal(twice.source, first.source);
+    assert.equal((await (await upload(s.agentCfg.token, { ...payload, project: "prj-000000000000" })).json() as OpResult).code, 40);
+    for (const name of ["../outside.txt", "folder/file.png", "program.html"]) {
+      assert.notEqual((await (await upload(s.agentCfg.token, { ...payload, args: { ...payload.args, name } })).json() as OpResult).code, 0);
+    }
+    const large = Buffer.alloc(1100 * 1024, 12);
+    const concurrent = await Promise.all([1, 2].map(() => s.agent("attachment.put", { name: "sample.wav", data: large.toString("base64") })));
+    assert.ok(concurrent.every(row => row.code === 0 && row.bytes === large.length && row.source === concurrent[0]!.source));
+    const tooBig = { ...payload, args: { name: "large.txt", data: Buffer.alloc(8 * 1024 * 1024 + 4096).toString("base64") } };
+    assert.equal((await upload(s.agentCfg.token, tooBig)).status, 413);
+    const normal = await fetch(s.svc.url + "/v1/op", { method: "POST", headers: { authorization: `Bearer ${s.agentCfg.token}` },
+      body: JSON.stringify({ op: "ping", args: { sample: large.toString("base64") } }) });
+    assert.equal(normal.status, 413);
+  } finally { await s.svc.close(); }
+});
+
+test("an evidence file requires the bound review, exact card revision, goal and producing project", async () => {
+  const s = await service();
+  try {
+    const sample = "The receipt appeared once.";
+    const upload = await s.agent("attachment.put", { name: "trial.txt", data: Buffer.from(sample).toString("base64") });
+    const input: RequestBody = { kind: "accept", question: "Does this receipt explain delivery?", why_now: "A partial answer calls for a clearer receipt.",
+      level: 2, level_reason: "The reader judges the message.", stakes: { reversibility: "easy" },
+      goals: [{ id: "delivery", goal: "I can tell it was sent.", coverage: "partly_covered", evidence: [
+        { claim: "The text appeared after sending.", kind: "observed", source: String(upload.source), date: "2026-10-12" }] }] };
+    const open = async (project: string) => {
+      const asAgent = (op: string, args: Record<string, unknown> = {}) => call(op, args, { config: s.agentCfg, project });
+      const card = await asAgent("ask", { body: input });
+      assert.equal(card.code, 0, card.message);
+      const review = (await asAgent("flush")).review_id;
+      const url = String((await asAgent("review-page.prepare", { review })).url);
+      const file = `${url}/evidence/${card.id}@1/0/0`;
+      assert.equal((await fetch(file)).status, 403);
+      const page = await fetch(url);
+      const html = await page.text();
+      assert.ok(html.includes(new URL(file).pathname));
+      assert.ok(!html.includes(Buffer.from(sample).toString("base64")));
+      const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
+      return { card, file, cookie };
+    };
+    const { card, file, cookie } = await open(s.project);
+    const fetched = await fetch(file, { headers: { cookie } });
+    assert.equal(fetched.status, 200);
+    assert.equal(fetched.headers.get("cache-control"), "no-store");
+    assert.match(fetched.headers.get("content-security-policy")!, /sandbox/);
+    assert.equal(await fetched.text(), sample);
+    for (const other of [file.replace("@1", "@2"), file.replace("R-", "R-unlisted-"), file.replace("/0/0", "/1/0")]) {
+      assert.equal((await fetch(other, { headers: { cookie } })).status, 404);
+    }
+    assert.equal((await fetch(file, { method: "POST", headers: { cookie } })).status, 403);
+    const second = (await call("project.create", { name: "Separate project" }, { config: s.agentCfg })).project as { id: string };
+    const isolated = await open(second.id);
+    assert.equal((await fetch(isolated.file, { headers: { cookie: isolated.cookie } })).status, 404);
+    assert.equal((await s.agent("revise", { id: card.id, body: { ...input, question: "Is the revised receipt clear?" } })).code, 0);
+    assert.equal((await fetch(file, { headers: { cookie } })).status, 409);
+  } finally { await s.svc.close(); }
+});
+
 async function service(dataDir = mkdtempSync(path.join(tmpdir(), "utp-svc-")), options?: Partial<ServeOptions>) {
   const svc: RunningService = await startServer({ dataDir, port: 0, maxWaitMs: 10_000, recheckMs: 200, ...options });
   const agent: ClientConfig = { server: svc.url, token: createToken(dataDir, "laptop") };

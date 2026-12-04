@@ -110,7 +110,8 @@ article, .empty {
 .agent-next { display: inline-block; margin-top: .25rem; color: var(--soft); }
 .item-card { padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; background: #0c1017; }
 .item-card legend { padding: 0 .35rem; }
-.item-evidence { margin: .35rem 0 .75rem; padding-inline-start: 1.2rem; color: var(--soft); }
+.item-evidence { margin: .35rem 0 .75rem; padding-inline-start: 1.2rem; color: var(--soft); overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
 .chip-group { margin: 0; }
 .chip-group legend { font-size: .85rem; font-weight: 600; color: var(--soft); margin-bottom: .4rem; }
 .chip-row { display: flex; flex-wrap: wrap; gap: .4rem; }
