@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { reviewRequestsHash } from "../core/check.js";
 import { comparisonEvidenceHtml, goalEvidenceHtml } from "./evidence-html.js";
-import { sendComparisonAttachment, sendGoalAttachment } from "./attachments.js";
+import { sendCardAttachment, sendGoalAttachment } from "./attachments.js";
+import { itemPrompts } from "../core/items.js";
 import { Engine } from "../core/engine.js";
 import { previousDecision, type HistoryReview } from "../core/review-history.js";
 import { EXIT, type Actor } from "../core/types.js";
 import type { ReviewView } from "../cli/render.js";
-import { cardPinControl, escapeText, page, pinForm, type PinContext } from "./review-html.js";
+import { cardPinControl, escapeText, itemDetailHtml, page, pinForm, type PinContext } from "./review-html.js";
 import { answerable, type ReviewPages, sendHtml } from "./review-page.js";
 import type { ProjectInfo, Service } from "./service.js";
 
@@ -26,19 +27,21 @@ function historyDetail(context: PinContext, saved: HistoryReview, view: ReviewVi
   const cards = saved.cards.map(card => {
     const item = view.items.find(row => `${row.id}@${row.revision}` === card.ref)!;
     const body = item.body;
-    const goals = body.kind === "accept" ? (body.goals ?? []).map((goal, i) =>
-      `<section><h3>${escapeText(goal.goal)}</h3><p>Coverage: ${escapeText(goal.coverage.replaceAll("_", " "))}</p>${
-        goalEvidenceHtml(goal.evidence, j => `${target}/evidence/${card.ref}/${i}/${j}`)}</section>`).join("") : "";
-    const comparisonEvidence = body.kind === "choose" && body.evidence?.length
-      ? comparisonEvidenceHtml(body.evidence, n => `${target}/evidence/${card.ref}/${n}`) : "";
-    const previews = body.kind === "accept" ? (body.previews ?? []).map((preview, i) => "text" in preview
+    const items = itemPrompts(body).map((prompt, i) => {
+      const label = body.kind === "handoff" ? prompt.id : prompt.label;
+      return `<section><h3>${escapeText(label)}</h3>${itemDetailHtml(body, prompt.id, `${target}/evidence/${card.ref}/${i}`)}</section>`;
+    }).join("");
+    const sourcePath = (n: number) => `${target}/evidence/${card.ref}/${n}`;
+    const evidence = body.kind === "choose" ? comparisonEvidenceHtml(body.evidence ?? [], sourcePath)
+      : goalEvidenceHtml(body.evidence ?? [], sourcePath);
+    const previews = (body.previews ?? []).map((preview, i) => "text" in preview
       ? `<figure><figcaption>${escapeText(preview.label)}</figcaption><pre>${escapeText(preview.text)}</pre></figure>`
-      : `<p><a href="${target}/preview/${card.ref}/${i}" target="_blank" rel="noopener noreferrer">${escapeText(preview.label)} (original image, new tab)</a></p>`).join("") : "";
+      : `<p><a href="${target}/preview/${card.ref}/${i}" target="_blank" rel="noopener noreferrer">${escapeText(preview.label)} (original ${preview.media_type === "video/mp4" ? "video" : "image"}, new tab)</a></p>`).join("");
     const options = body.options?.map(o => `<li><strong>${escapeText(o.label)}</strong> — ${escapeText(o.consequence)}</li>`).join("");
     return `<article class="history-card" id="${escapeText(card.ref)}"><label class="history-pick"><input type="checkbox" name="card" value="${escapeText(card.ref)}"${checked.has(card.ref) ? " checked" : ""}>
       <strong>${escapeText(card.question)}</strong></label><p class="preserve">${escapeText(previousDecision(card))}</p>
       ${body.summary ? `<p class="muted">${escapeText(body.summary)}</p>` : ""}
-      ${goals}${comparisonEvidence}${previews ? `<details><summary>Original previews</summary>${previews}</details>` : ""}
+      ${items}${evidence}${previews ? `<details><summary>Original previews</summary>${previews}</details>` : ""}
       ${options ? `<details><summary>Original choices</summary><ul>${options}</ul></details>` : ""}
       ${cardPinControl(context, item.id, item.revision, item.answer)}</article>`;
   }).join("");
@@ -101,12 +104,12 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, s
     const shown = engine.run("show", { id }, actor).review as ReviewView;
     const item = shown.items.find(card => `${card.id}@${card.revision}` === route[5]);
     if (route[4] === "evidence") {
-      if (route[7] === undefined) return sendComparisonAttachment(res, service.storesDir, project, item, Number(route[6]));
+      if (route[7] === undefined) return sendCardAttachment(res, service.storesDir, project, item, Number(route[6]));
       return sendGoalAttachment(res, service.storesDir, project, item, Number(route[6]), Number(route[7]));
     }
-    const preview = item?.body.kind === "accept" ? item.body.previews?.[Number(route[6])] : undefined;
+    const preview = item?.body.previews?.[Number(route[6])];
     if (route[4] !== "preview" || route[7] !== undefined || !preview || !("media_type" in preview)
-      || !["image/png", "image/jpeg", "image/webp"].includes(preview.media_type)) return missing();
+      || !["image/png", "image/jpeg", "image/webp", "video/mp4"].includes(preview.media_type)) return missing();
     res.writeHead(200, { "content-type": preview.media_type, "cache-control": "no-store", "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'; sandbox; frame-ancestors 'none'", "referrer-policy": "no-referrer" });
     res.end(Buffer.from(preview.data, "base64"));

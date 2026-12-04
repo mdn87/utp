@@ -70,6 +70,26 @@ test("protected history replays the saved goal, file and batch duration without 
   assert.equal((await visit(previewPath.replace("@1", "@2"))).status, 404);
   assert.equal((await visit(evidence, {}, new URLSearchParams())).status, 404);
   assert.deepEqual(engine.run("show", { id: review }, actor).review, before);
+
+  const handoff = engine.run("ask", { body: { kind: "handoff", question: "Can you inspect the printed receipt?",
+    why_now: "The next print run needs the observed wording.", level: 2, level_reason: "The person has the paper.",
+    stakes: { reversibility: "easy" }, previews: [{ label: "Receipt sample", media_type: "image/png", data: pixel }],
+    steps: [{ id: "read", actor: "Reader", machine: "Print desk", shell: "Paper", command: "Read the bottom line.",
+      expected_result: "The total is visible", tested: false, why_person: "Only the reader has the original." }],
+    evidence: [{ claim: "Original wording", kind: "observed", source: upload.source, date: "2026-10-12" }] } }, actor);
+  assert.equal(handoff.code, 0);
+  assert.equal(engine.run("flush", { review: handoff.review_id }, actor).code, 0);
+  const handoffPath = `/history/${id}/${handoff.review_id}`;
+  const history = await visit(handoffPath);
+  assert.equal(history.status, 200);
+  for (const text of ["Print desk", "Read the bottom line.", "The total is visible", "Only the reader has the original."]) {
+    assert.ok(history.body.includes(text), text);
+  }
+  const ref = handoff.id + "@1";
+  assert.ok(history.body.includes(`${handoffPath}/preview/${ref}/0`));
+  assert.equal((await visit(`${handoffPath}/preview/${ref}/0`)).meta["content-type"], "image/png");
+  assert.equal((await visit(`${handoffPath}/evidence/${ref}/0`)).body, sample);
+
 });
 
 test("protected history reopens anonymous choose evidence by its pinned revision", async t => {

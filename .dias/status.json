@@ -8,13 +8,13 @@
   "milestonePhase": "integration-proof",
   "portfolioGroup": "developer-tools",
   "displayPriority": 500,
-  "assessedAt": "2026-11-26T06:22:50Z",
+  "assessedAt": "2026-12-04T05:56:33.654Z",
   "confidence": "reported",
   "currentMilestone": "Use the shared review service in ordinary working sessions and carry decisions across handoffs.",
-  "remainingSummary": "Seven real tasks span all three agents. The first 15 eligible requests used zero waivers. Clarity has no ratings yet and can be measured when a reviewer gives feedback during normal work.",
+  "remainingSummary": "Rich review passed. Two of three voluntary ratings on later working reviews were clear (66.7%). The clarity target is 80% of rated cards.",
   "nextChipId": "utp:phase1:use",
   "source": {
     "label": "UTP concept, lifecycle and verification plan, review 0002, merged lifecycle core and CI results",
-    "updatedAt": "2026-11-26"
+    "updatedAt": "2026-12-04"
   }
 }

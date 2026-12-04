@@ -57,10 +57,10 @@ export function sendGoalAttachment(res: ServerResponse, storesDir: string, proje
   sendEvidenceFile(res, storesDir, project, source);
 }
 
-/** Only top-level evidence on a pinned choose card is eligible for a comparison attachment. */
-export function sendComparisonAttachment(res: ServerResponse, storesDir: string, project: string,
+/** Read only a top-level source in the pinned, reviewer-visible card. */
+export function sendCardAttachment(res: ServerResponse, storesDir: string, project: string,
   card: RequestView | undefined, evidence: number): void {
-  const source = card?.body.kind === "choose" ? card.body.evidence?.[evidence]?.source : undefined;
+  const source = card?.body.evidence?.[evidence]?.source;
   sendEvidenceFile(res, storesDir, project, source);
 }
 

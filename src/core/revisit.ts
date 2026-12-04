@@ -26,6 +26,11 @@ export interface EarlierDecision {
   status: string;
 }
 
+/** The producer and server must hash the same pinned decision when flushing a staged revisit. */
+export function pinRevisitTarget(body: RequestBody, id: string, revision: number): RequestBody {
+  return { ...body, revisit: { ...body.revisit!, decision: `${id}@${revision}` }, related: [...new Set([...(body.related ?? []), id])] };
+}
+
 export const isRevisitOutcome = (value: unknown): value is RevisitOutcome =>
   REVISIT_OUTCOMES.some((outcome) => outcome === value);
 

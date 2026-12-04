@@ -55,7 +55,7 @@ export function comparisonEvidenceHtml(items: readonly EvidenceItem[], attachmen
     const media = type === "video/mp4"
       ? `<video controls playsinline preload="metadata" src="${url}" aria-label="${label}"></video>`
       : `<img src="${url}" alt="${label}">`;
-    return `<figure><figcaption>${label}</figcaption>${media}<a href="${url}" target="_blank" rel="noopener noreferrer">Open full-size evidence</a></figure>`;
+    return `<figure><figcaption>${label} <small>(${escapeText(item.kind)}, ${escapeText(item.date)})</small></figcaption>${media}<a href="${url}" target="_blank" rel="noopener noreferrer">Open full-size evidence</a></figure>`;
   });
   const other = items.flatMap((item, index) => {
     if (shown.has(index)) return [];

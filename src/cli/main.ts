@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { checkDocument, checkRequest, intentFailure, reviewRequestsHash, validReviewIntent } from "../core/check.js";
 import { transcriptRoots } from "../server/transcripts.js";
 import { DIALOG_PLATFORMS, mapDialogResponse, projectReviewToDialog, type DialogCardBinding, type DialogPlatform, type NativeDialogResponse } from "../core/native-dialog.js";
+import { pinRevisitTarget } from "../core/revisit.js";
 import { waiverNotes } from "../core/quality.js";
 import type { DeliveryAdapter } from "../core/delivery-adapter.js";
 import type { DecisionLogEntry, NoticeDigest, ResumeCardPacket } from "../core/engine.js";
@@ -24,7 +25,7 @@ import { call, CliError, currentSession, readConfig, utpHome, writeConfig } from
 import { closeout } from "./closeout.js";
 import { closeoutHook } from "./closeout-hook.js";
 import { checkout, fingerprints, projectFor, readRegistry, register } from "./registry.js";
-import { cardMarkdown, grantText, pinsText, resultText, reviewMarkdown, type RequestView, type ReviewView } from "./render.js";
+import { cardMarkdown, dependencyLabels, grantText, pinsText, resultText, reviewMarkdown, type RequestView, type ReviewView } from "./render.js";
 import type { DecisionPin } from "../core/decision-pins.js";
 import { runRecentReview, runReview } from "./review.js";
 import { launchSetup, setupPlan } from "./setup.js";
@@ -186,6 +187,21 @@ function need(value: string | undefined, what: string): string {
 
 const exampleEvidence = { claim: "Describe what you observed.", kind: "observed", source: "Where to verify it",
   date: new Date().toISOString().slice(0, 10) };
+
+async function draftHash(requests: RequestBody[], project: string): Promise<string> {
+  const pinned: RequestBody[] = [];
+  for (const card of requests) {
+    if (card.kind !== "revisit" || !card.revisit) {
+      pinned.push(card);
+      continue;
+    }
+    const shown = await call("show", { id: card.revisit.decision }, { project });
+    if (shown.code !== EXIT.OK) throw new CliError(shown.code, String(shown.message ?? "Could not resolve the earlier decision."));
+    const target = shown.request as RequestView;
+    pinned.push(pinRevisitTarget(card, target.id, target.revision));
+  }
+  return reviewRequestsHash(pinned);
+}
 
 const TEMPLATES: Record<string, RequestBody> = {
   choose: {
@@ -536,7 +552,7 @@ async function main(argv: string[]): Promise<number> {
         return out({ code: EXIT.OK, review_id: reviewId, items: queued.map(q => `${q.id}@${q.revision}`),
           flushed: false, reversals, warnings }, lines.join("\n"));
       }
-      const flushArgs = { review: reviewId, intent: batch.intent, requests_hash: reviewRequestsHash(batch.requests) };
+      const flushArgs = { review: reviewId, intent: batch.intent, requests_hash: await draftHash(batch.requests, project) };
       const flushed = await call("flush", flushArgs, { project, opId: opId ? `${opId}:flush` : undefined });
       if (flushed.code !== EXIT.OK || !flushed.review_id) return out(flushed);
       const needsVerifiedPage = flushed.route === "conversation" && flushed.needs_verified_channel === true && flushed.chat_provenance === false;
@@ -545,7 +561,7 @@ async function main(argv: string[]): Promise<number> {
         if (page.code !== EXIT.OK) return out({ ...page, review_id: flushed.review_id, reversals, warnings,
           message: `The review was prepared. Run utp page ${flushed.review_id} or utp review ${flushed.review_id} to answer it. ${page.message ?? ""}` });
         const prompt = needsVerifiedPage
-          ? `This review includes a level-3 approval and verified chat is unavailable for this session. Open this review page or run utp review ${flushed.review_id} in your terminal.\n${String(page.url)}`
+          ? `This review needs a verified answer and verified chat is unavailable for this session. Open this review page or run utp review ${flushed.review_id} in your terminal.\n${String(page.url)}`
           : `Open this review page to answer the batch in one save.\n${String(page.url)}`;
         return out({ ...flushed, route: "review-page", url: page.url, flushed: true, reversals, warnings }, prompt);
       }
@@ -565,9 +581,9 @@ async function main(argv: string[]): Promise<number> {
         if (Object.hasOwn(document, "review") && !Object.hasOwn(document, "kind")) {
           const failures = checkDocument(document);
           if (failures.length) return out({ code: EXIT.CHECK_FAILED, failures });
-          const batch = document.review as { intent: unknown; requests: unknown[] };
+          const batch = document.review as { intent: unknown; requests: RequestBody[] };
           args.intent = batch.intent;
-          args.requests_hash = reviewRequestsHash(batch.requests);
+          args.requests_hash = await draftHash(batch.requests, project);
         } else {
           args.intent = document;
         }
@@ -581,7 +597,7 @@ async function main(argv: string[]): Promise<number> {
         if (page.code !== EXIT.OK) return out({ ...page, review_id: r.review_id,
           message: `The review was prepared. Run utp page ${r.review_id} or utp review ${r.review_id} to answer it. ${page.message ?? ""}` });
         const prompt = needsVerifiedPage
-          ? `This review includes a level-3 approval and verified chat is unavailable for this session. Open this review page or run utp review ${r.review_id} in your terminal.\n${String(page.url)}`
+          ? `This review needs a verified answer and verified chat is unavailable for this session. Open this review page or run utp review ${r.review_id} in your terminal.\n${String(page.url)}`
           : `Open this review page to answer the batch in one save.\n${String(page.url)}`;
         return out({ ...r, route: "review-page", url: page.url }, prompt);
       }
@@ -611,9 +627,16 @@ async function main(argv: string[]): Promise<number> {
       const platform = rawPlatform as DialogPlatform;
       const shown = await call("show", { id: targetId }, { project });
       if (shown.code !== EXIT.OK) return out(shown);
-      const review: ReviewView = shown.review
-        ? (shown.review as ReviewView)
-        : { id: (shown.request as RequestView).review_id ?? targetId, items: [shown.request as RequestView] };
+      let review = shown.review as ReviewView | undefined;
+      if (!review) {
+        const card = shown.request as RequestView;
+        const parent = await call("show", { id: card.review_id }, { project });
+        if (parent.code !== EXIT.OK) return out(parent);
+        const full = parent.review as ReviewView;
+        const labels = dependencyLabels(card.body, full.items, full.resolved_dependencies);
+        const dependencies = Object.fromEntries((card.body.depends_on ?? []).map((ref, i) => [ref, labels[i]!]));
+        review = { ...full, items: [card], resolved_dependencies: dependencies };
+      }
       const projection = projectReviewToDialog(review, {
         platform,
         tool: flags.tool,

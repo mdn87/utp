@@ -616,7 +616,11 @@ test("native dialog response mapping binds to stable option IDs, maps Other to c
     const askRes = await run(["ask", "q.json", "--json"]);
     assert.equal(askRes.code, 0, askRes.stderr + askRes.stdout);
     const asked = JSON.parse(askRes.stdout);
-    const flushed = JSON.parse((await run(["flush", "--json"])).stdout);
+    const intent = { asked: "Choose this export format for the catalogue.", doing: "Implement the selected layout.", scope_delta: "none" };
+    writeFileSync(path.join(cwd, "context.json"), JSON.stringify(intent));
+    const flushed = JSON.parse((await run(["flush", "--intent", "context.json", "--json"])).stdout);
+    const one = JSON.parse((await run(["dialog", asked.id, "--platform", "claude", "--json"])).stdout);
+    assert.ok(one.preamble_markdown.includes(intent.asked), "request-ID dialog retains its review brief");
 
     const dlg = await run(["dialog", String(flushed.review_id), "--platform", "claude", "--json"]);
     assert.equal(dlg.code, 0, dlg.stderr + dlg.stdout);
@@ -649,4 +653,59 @@ test("native dialog response mapping binds to stable option IDs, maps Other to c
   } finally {
     await svc.close();
   }
+});
+
+test("sealed options and protected evidence go to a channel that can actually display and save them", () => {
+  const ballot = cleanChoice({ category: "design", level: 3, stakes: { reversibility: "one_way" },
+    sealed_ballot: { note_limit: 60, repeat_test: true } });
+  const evidence = [{ claim: "Read the sample.", kind: "observed",
+    source: "utp-attachment:" + "a".repeat(64) + "/sample.txt", date: "2026-11-22" }];
+  for (const platform of ["claude", "codex", "antigravity"] as const) {
+    const text = projectReviewToDialog(mkReview([mkCard(ballot)]), { platform });
+    assert.equal(text.eligible, false, platform + " cannot seal a first vote");
+    assert.equal(text.fallback, "terminal");
+    const rich = projectReviewToDialog(mkReview([mkCard({ ...ballot, evidence })]), { platform });
+    assert.equal(rich.eligible, false);
+    assert.equal(rich.fallback, "review-page");
+    assert.match(rich.fallback_markdown, /utp page V-20261125-aaaaaaaa/);
+  }
+  const unrecognized = projectReviewToDialog(mkReview([mkCard(cleanChoice())]), { platform: "codex", tool: "unlisted" });
+  assert.equal(unrecognized.eligible, false);
+  assert.equal(unrecognized.fallback, "markdown");
+});
+
+test("a handoff with a protected source opens its original on the bound page before any answer", async () => {
+  const data = mkdtempSync(path.join(tmpdir(), "utp-handoff-"));
+  const svc = await startServer({ dataDir: data, port: 0 });
+  try {
+    const cwd = repo();
+    const home = mkdtempSync(path.join(tmpdir(), "utp-handoff-home-"));
+    const run = (args: string[], input?: string) => utp(args, { cwd, home, input });
+    assert.equal((await run(["connect", svc.url], createToken(data, "dev"))).code, 0);
+    assert.equal((await run(["init"])).code, 0);
+    const original = "The preview contains two complete rows.";
+    writeFileSync(path.join(cwd, "rows.txt"), original);
+    const uploaded = JSON.parse((await run(["attach", "rows.txt", "--json"])).stdout);
+    const body = JSON.parse((await run(["new", "handoff"])).stdout);
+    body.evidence = [{ claim: "Read both rows before recording the result.", kind: "observed", source: uploaded.source, date: "2026-11-22" }];
+    writeFileSync(path.join(cwd, "card.json"), JSON.stringify(body));
+    const asked = JSON.parse((await run(["ask", "card.json", "--json"])).stdout);
+    assert.equal(asked.code, 0);
+    const review = JSON.parse((await run(["flush", "--json"])).stdout);
+    assert.equal(review.route, "review-page");
+    const terminal = await run(["review", review.review_id]);
+    assert.match(terminal.stdout, /utp page V-/);
+    assert.doesNotMatch(terminal.stdout, /done, blocked, skipped/);
+    const res = await fetch(review.url);
+    assert.equal(res.status, 200);
+    const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+    const html = await res.text();
+    assert.ok(html.includes(body.steps[0].expected_result));
+    const href = html.match(/href="([^"]+\/evidence\/[^"]+)"/)?.[1];
+    assert.ok(href, "handoff offers the original source");
+    const media = await fetch(new URL(href, review.url), { headers: { cookie } });
+    assert.equal(media.status, 200);
+    assert.equal(await media.text(), original);
+    assert.equal(JSON.parse((await run(["show", asked.id, "--json"])).stdout).request.answer, null);
+  } finally { await svc.close(); }
 });

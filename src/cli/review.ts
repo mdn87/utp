@@ -1,5 +1,5 @@
 import { isSealedBallot } from "../core/blind.js";
-import { parseAttachmentSource } from "../core/attachment.js";
+import { needsEvidencePage } from "../core/attachment.js";
 // `utp review`: the person answers prepared reviews in their own terminal.
 // Answers from an interactive terminal are recorded through the
 // terminal-review channel, which counts as a channel the agent doesn't
@@ -123,9 +123,8 @@ export async function runReview(project: string, io: ReviewIO, withFeedback = fa
         if (reviewId) write(reviewMarkdown(review, "history"));
         continue;
       }
-      if (items.some((card) => (card.body.kind === "judge" && card.body.previews?.some((artifact) => "data" in artifact))
-        || (card.body.sealed_ballot && card.body.evidence?.some(item => parseAttachmentSource(item.source))))) {
-        write(`Open review ${v.id} on the review page to compare its previews. Run utp page ${v.id} for the link.`);
+      if (items.some(card => needsEvidencePage(card.body) || (card.body.sealed_ballot && !io.interactive))) {
+        write(`Open review ${v.id} on the review page to inspect its evidence. Run utp page ${v.id} for the link.`);
         needsPage = true;
         continue;
       }
