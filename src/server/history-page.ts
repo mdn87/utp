@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { reviewRequestsHash } from "../core/check.js";
+import { goalEvidenceHtml } from "./evidence-html.js";
+import { sendGoalAttachment } from "./attachments.js";
 import { Engine } from "../core/engine.js";
 import { previousDecision, type HistoryReview } from "../core/review-history.js";
 import { EXIT, type Actor } from "../core/types.js";
@@ -21,13 +23,20 @@ function historyDetail(context: PinContext, saved: HistoryReview, view: ReviewVi
   const { project, returnTo: target } = context;
   const title = saved.task_title || saved.review_id;
   const checked = new Set(form?.getAll("card"));
-  const cards = saved.cards.map((card, i) => {
-    const item = view.items[i]!;
+  const cards = saved.cards.map(card => {
+    const item = view.items.find(row => `${row.id}@${row.revision}` === card.ref)!;
     const body = item.body;
+    const goals = body.kind === "accept" ? (body.goals ?? []).map((goal, i) =>
+      `<section><h3>${escapeText(goal.goal)}</h3><p>Coverage: ${escapeText(goal.coverage.replaceAll("_", " "))}</p>${
+        goalEvidenceHtml(goal.evidence, j => `${target}/evidence/${card.ref}/${i}/${j}`)}</section>`).join("") : "";
+    const previews = body.kind === "accept" ? (body.previews ?? []).map((preview, i) => "text" in preview
+      ? `<figure><figcaption>${escapeText(preview.label)}</figcaption><pre>${escapeText(preview.text)}</pre></figure>`
+      : `<p><a href="${target}/preview/${card.ref}/${i}" target="_blank" rel="noopener noreferrer">${escapeText(preview.label)} (original image, new tab)</a></p>`).join("") : "";
     const options = body.options?.map(o => `<li><strong>${escapeText(o.label)}</strong> — ${escapeText(o.consequence)}</li>`).join("");
     return `<article class="history-card" id="${escapeText(card.ref)}"><label class="history-pick"><input type="checkbox" name="card" value="${escapeText(card.ref)}"${checked.has(card.ref) ? " checked" : ""}>
       <strong>${escapeText(card.question)}</strong></label><p class="preserve">${escapeText(previousDecision(card))}</p>
       ${body.summary ? `<p class="muted">${escapeText(body.summary)}</p>` : ""}
+      ${goals}${previews ? `<details><summary>Original previews</summary>${previews}</details>` : ""}
       ${options ? `<details><summary>Original choices</summary><ul>${options}</ul></details>` : ""}
       ${cardPinControl(context, item.id, item.revision, item.answer)}</article>`;
   }).join("");
@@ -36,6 +45,7 @@ function historyDetail(context: PinContext, saved: HistoryReview, view: ReviewVi
     `<form method="post" action="/open/${encodeURIComponent(project)}/${encodeURIComponent(saved.review_id)}"><button>Answer open cards</button></form>` : "";
   return page(title, `<nav><a href="/history">Review history</a> · <a href="/">Inbox</a></nav><h1>${escapeText(title)}</h1>
     ${src ? `<p><a href="${reviewPath(project, src)}">View source review</a></p>` : ""}
+    ${view.page_response_ms !== undefined ? `<p class="muted">Time from opening the review to saving: ${(view.page_response_ms / 1000).toFixed(1)} seconds for the batch, including interruptions.</p>` : ""}
     ${view.intent?.already_done ? `<p class="preserve">${escapeText(view.intent.already_done)}</p>` : ""}${open}
     ${pinForm(target)}<form method="post" action="${target}/follow-up">
     <input type="hidden" name="submission" value="${randomUUID()}">
@@ -72,7 +82,7 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, s
       ${rows || '<p class="empty">No saved reviews match.</p>'}<nav class="form-actions">
       ${pageNumber > 1 ? pager(pageNumber - 1, "Previous page") : ""}${pageNumber < last ? pager(pageNumber + 1, "Next page") : ""}</nav>`));
   }
-  const route = /^\/history\/(prj-[a-f0-9]{12})\/(V-[A-Za-z0-9-]+)(\/follow-up)?$/.exec(url.pathname);
+  const route = /^\/history\/(prj-[a-f0-9]{12})\/(V-[A-Za-z0-9-]+)(?:(\/follow-up)|\/(evidence|preview)\/(R-[A-Za-z0-9-]+@[1-9]\d*)\/(\d{1,5})(?:\/(\d{1,5}))?)?$/.exec(url.pathname);
   const missing = () => sendHtml(res, 404, page("Review history", '<h1>Saved review not found</h1><a href="/history">Review history</a>'));
   if (!route || req.method !== (route[3] ? "POST" : "GET")) return missing();
   if (route[3] && req.headers.origin !== pages.origin.origin) return sendHtml(res, 403, page("Review unavailable", "<h1>Review unavailable</h1>"));
@@ -82,6 +92,21 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, s
   if (!(engine instanceof Engine)) {
     if (engine.code === EXIT.NOT_FOUND) return missing();
     return sendHtml(res, 503, page("Review unavailable", "<h1>Review unavailable</h1>"));
+  }
+  if (route[4]) {
+    const saved = engine.historyReview(id);
+    if (!saved?.cards.some(card => card.ref === route[5])) return missing();
+    const shown = engine.run("show", { id }, actor).review as ReviewView;
+    const item = shown.items.find(card => `${card.id}@${card.revision}` === route[5]);
+    if (route[4] === "evidence" && route[7] !== undefined)
+      return sendGoalAttachment(res, service.storesDir, project, item, Number(route[6]), Number(route[7]));
+    const preview = item?.body.kind === "accept" ? item.body.previews?.[Number(route[6])] : undefined;
+    if (route[4] !== "preview" || route[7] !== undefined || !preview || !("media_type" in preview)
+      || !["image/png", "image/jpeg", "image/webp"].includes(preview.media_type)) return missing();
+    res.writeHead(200, { "content-type": preview.media_type, "cache-control": "no-store", "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox; frame-ancestors 'none'", "referrer-policy": "no-referrer" });
+    res.end(Buffer.from(preview.data, "base64"));
+    return;
   }
   const render = (status: number, form?: URLSearchParams, error?: string) => {
     const saved = engine.historyReview(id);

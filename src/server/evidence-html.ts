@@ -1,0 +1,34 @@
+import type { EvidenceItem } from "../core/types.js";
+import { parseAttachmentSource } from "../core/attachment.js";
+import { escapeText } from "./html-text.js";
+
+/** Only full-revision GitHub file permalinks can become external navigation. */
+function pinnedFile(source: string): { href: string; label: string } | undefined {
+  const match = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9_.-]+)\/blob\/([a-f0-9]{40}|[a-f0-9]{64})\/([^?#\\\s]+)(?:#L[1-9]\d*(?:-L[1-9]\d*)?)?$/i.exec(source);
+  if (!match || [".", ".."].includes(match[2]!)) return undefined;
+  try {
+    const parts = match[4]!.split("/").map(decodeURIComponent);
+    if (parts.some(part => !part || part === "." || part === ".." || /[\\/\x00-\x1f\x7f]/.test(part))) return undefined;
+    return { href: new URL(source).href, label: `${parts.at(-1)} on GitHub (${match[1]}/${match[2]} at ${match[3]!.slice(0, 8)})` };
+  } catch {
+    return undefined;
+  }
+}
+
+export function goalEvidenceHtml(items: readonly EvidenceItem[], attachmentUrl?: (index: number) => string | undefined): string {
+  if (!items.length) return "";
+  const rows = items.map((item, index) => {
+    const link = pinnedFile(item.source);
+    const attachment = parseAttachmentSource(item.source);
+    const fileUrl = attachment && attachmentUrl?.(index);
+    const source = fileUrl && attachment
+      ? `<a href="${escapeText(fileUrl)}" target="_blank" rel="noopener noreferrer">Open ${escapeText(attachment.name)} (protected file, new tab)</a>`
+      : link
+      ? `<a href="${escapeText(link.href)}" target="_blank" rel="noopener noreferrer">${escapeText(link.label)} (opens in a new tab)</a>`
+      : escapeText(item.source);
+    return `<li>${escapeText(item.claim)} (${escapeText(item.kind)}, ${source}, ${escapeText(item.date)})</li>`;
+  });
+  const extra = rows.length - 1;
+  return `<ul class="item-evidence">${rows[0]}</ul>` + (extra
+    ? `<details class="more-evidence"><summary>${extra} more ${extra === 1 ? "source" : "sources"}</summary><ul class="item-evidence">${rows.slice(1).join("")}</ul></details>` : "");
+}

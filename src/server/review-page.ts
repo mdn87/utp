@@ -5,15 +5,18 @@ import { itemPrompts } from "../core/items.js";
 import { EXIT, type Actor, type ClarificationRequest, type Disposition, type OpResult } from "../core/types.js";
 import { cardHasAuthorization, comparisonScriptHash, editReviewHtml, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
 import { linkKey, ReviewLinks, token } from "./review-links.js";
+import { acceptanceDraftHash, acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
+import { sendGoalAttachment } from "./attachments.js";
 import type { Service } from "./service.js";
 
-const reviewPath = /^\/review\/([A-Za-z0-9_-]{32})$/;
+const reviewPath = /^\/review\/([A-Za-z0-9_-]{32})(?:\/evidence\/(R-[A-Za-z0-9-]+)@([1-9]\d*)\/(\d{1,5})\/(\d{1,5}))?$/;
 export const answerable = (status: string): boolean => ["queued", "presented", "default_claimed"].includes(status);
 
 export function sendHtml(response: ServerResponse, code: number, html: string, cookie?: string, allowVideoScript = false): void {
-  const csp = allowVideoScript
-    ? `default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; script-src 'sha256-${comparisonScriptHash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`
-    : "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  const hashes = [allowVideoScript ? comparisonScriptHash : "", html.includes(acceptanceDraftTag) ? acceptanceDraftHash : ""]
+    .filter(Boolean).map(hash => `'sha256-${hash}'`);
+  const csp = ["default-src 'none'", "style-src 'unsafe-inline'", "img-src data:", ...(allowVideoScript ? ["media-src data:"] : []),
+    ...(hashes.length ? [`script-src ${hashes.join(" ")}`] : []), "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'"].join("; ");
   response.writeHead(code, {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
@@ -235,7 +238,8 @@ export class ReviewPages {
     const denied = () => sendHtml(response, 403, page("Review unavailable", "<h1>Review unavailable</h1><p>Open the review link from the configured UTP address.</p>"));
     if (request.headers.host?.toLowerCase() !== this.origin.host) return denied();
     const path = request.url ?? "";
-    const id = reviewPath.exec(path)?.[1];
+    const route = reviewPath.exec(path);
+    const id = route?.[1];
     if (request.method !== "POST" && request.method !== "GET") return denied();
     let form: URLSearchParams | undefined;
     if (request.method === "POST") {
@@ -247,7 +251,7 @@ export class ReviewPages {
     const entry = id && this.links.get(id);
     if (!id || !entry) {
       return sendHtml(response, 404, page("Review expired", "<h1>Review expired</h1>" +
-        (this.hasInbox ? this.inboxLink() : "<p>Prepare a fresh review link.</p>")));
+        (this.hasInbox ? this.inboxLink() : "<p>Prepare a fresh review link.</p>") + (id ? clearAcceptanceDraft(linkKey(id)) : "")));
     }
     const hasCookie = () => !!entry.browser && request.headers.cookie?.split(";").some((part) => part.trim() === `utp_review=${entry.browser?.cookie}`);
     if (entry.browser && !hasCookie()) return denied();
@@ -263,6 +267,15 @@ export class ReviewPages {
     };
     const shown = readView();
     if (!shown) return denied();
+    if (route?.[2]) {
+      if (request.method !== "GET" || entry.mode === "edit" || !hasCookie()) return denied();
+      const cards = entry.items.map(ref => shown.items.find(card => card.id === ref.id && card.revision === ref.revision));
+      if (cards.some(card => !card?.current || (card.body.kind !== "notice" && !answerable(card.status)))) {
+        return sendHtml(response, 409, page("Review changed", "<h1>Open the current review to see its evidence.</h1>"));
+      }
+      const card = cards.find(item => item?.id === route[2] && item?.revision === Number(route[3]));
+      return sendGoalAttachment(response, this.service.storesDir, entry.project, card, Number(route[4]), Number(route[5]));
+    }
     if (entry.mode === "edit") {
       const pinned = entry.items.map((ref) => shown.items.find((card) => card.id === ref.id && card.revision === ref.revision));
       if (pinned.some((card) => !card?.current)) {
@@ -391,16 +404,16 @@ export class ReviewPages {
       const remaining = shown.items.filter((c) => c.current && c.body.kind !== "notice" && answerable(c.status) && !c.clarification)
         .map((c) => c.body.question);
       return sendHtml(response, 200, savedHtml(shown, receipt.answers, this.inboxLink(), {
-        receipt, remainingQuestions: remaining, reveals,
+        receipt, remainingQuestions: remaining, reveals, draftScope: shown.items.some(i => i.body.kind === "accept") ? linkKey(id) : undefined,
         pickupHtml: pickupStatusHtml(shown, this.waitersFor?.(entry.project, entry.review) ?? []),
         editFormHtml: this.editFormLink(entry.project, entry.review, shown),
       }));
     }
     const items = entry.items.map((ref) => shown.items.find((card) => card.id === ref.id && card.revision === ref.revision));
     if (items.some((card) => !card?.current || (!form && card.body.kind !== "notice" && !answerable(card.status)))) {
-      return sendHtml(response, 409, page("Review changed", "<h1>Review changed</h1><p>Open a fresh link before answering.</p>" + this.inboxLink()));
+      return sendHtml(response, 409, page("Review changed", "<h1>Review changed</h1><p>Open a fresh link before answering.</p>" + this.inboxLink() + clearAcceptanceDraft(linkKey(id))));
     }
-    const view = { ...shown, items: items.filter((card) => card !== undefined),
+    const view = { ...shown, items: items.filter((card) => card !== undefined), draft: { scope: linkKey(id), expires: entry.expiresAt }, evidencePath: path + "/evidence",
       ...(this.hasInbox && shown.follow_up ? { sourceHistoryPath:
         `/history/${encodeURIComponent(entry.project)}/${encodeURIComponent(shown.follow_up.review)}` } : {}) };
     const allowVideo = reviewHasVideoComparison(view);
@@ -482,7 +495,7 @@ export class ReviewPages {
     const reveals = after.items.flatMap((c) => c.body.kind === "judge" && c.blind_reveal
       ? [{ question: c.body.question, reveal: c.blind_reveal }] : []);
     sendHtml(response, 200, savedHtml(view, batchReceipt.answers, this.inboxLink(), {
-      receipt: batchReceipt,
+      receipt: batchReceipt, draftScope: view.items.some(i => i.body.kind === "accept") ? linkKey(id) : undefined,
       remainingQuestions: remaining,
       reveals,
       pickupHtml: pickupStatusHtml(after, liveWaiters),

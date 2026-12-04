@@ -100,7 +100,7 @@ export async function call(op: string, args: Record<string, unknown>, opts: Call
   let res: Response;
   try {
     const endpoint = new URL(cfg.server);
-    endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/v1/op`;
+    endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, "")}/v1/${op === "attachment.put" ? "attachment" : "op"}`;
     endpoint.search = "";
     endpoint.hash = "";
     res = await fetch(endpoint, {

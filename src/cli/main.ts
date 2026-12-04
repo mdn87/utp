@@ -3,7 +3,8 @@
 // never as inline arguments, because quoting differs between shells. --json
 // prints machine-readable results; the exit code is the operation's code.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { attachmentMediaType, MAX_ATTACHMENT_BYTES } from "../core/attachment.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -40,6 +41,7 @@ Setup       serve [--data <dir>] [--host <addr>] [--port <n>] [--review-origin <
             link <project-id>
 Requests    new <choose|approve|handoff|clarify|accept|assumptions|notice|judge|revisit> [--file <path>]
             check <file>
+            attach <evidence-file>       (returns a source for an acceptance goal)
             closeout <report.json> [--keep-notices]
             closeout-hook               (Claude Code hook JSON on standard input)
             consider <decision.json>
@@ -407,6 +409,16 @@ async function main(argv: string[]): Promise<number> {
       if (flags.file) writeFileSync(flags.file, text);
       else process.stdout.write(text);
       return EXIT.OK;
+    }
+    case "attach": {
+      const file = need(rest[0], "an evidence file");
+      const name = path.basename(file);
+      if (!attachmentMediaType(name)) throw new CliError(EXIT.CHECK_FAILED, "Use a .txt, .png, .jpg, .jpeg, .webp, .pdf, .mp3, .wav or .mp4 file.");
+      const stat = statSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || !stat.size || stat.size > MAX_ATTACHMENT_BYTES) throw new CliError(EXIT.CHECK_FAILED, "Choose a readable file between 1 byte and 8 MiB.");
+      const { project } = projectFor();
+      const result = await call("attachment.put", { name, data: readFileSync(file).toString("base64") }, { project });
+      return out(result, result.code === EXIT.OK ? String(result.source) : undefined);
     }
     case "check": {
       const body = readJson(rest[0], "request");

@@ -20,7 +20,7 @@ don't relitigate or silently undo it.
 Phase 1 is built and tested: the `utp` command, the shared decision service,
 the crash-safe event log, the request state machine, execution grants, all
 seven everyday request kinds, the quality linter, thin platform adapters, the
-close-out completion report, and the zero-JavaScript browser review page and
+close-out completion report, and the server-rendered browser review page and
 reviewer inbox. [Review 0002](docs/decisions/0002-followup-review.answers.json)
 settled the phase 1 scope and default policy, and
 [Review 0003](docs/decisions/0003-workflow-improvements.export.json) approved
@@ -41,6 +41,25 @@ decision whose basis has changed. Start with:
   and research on agent-to-person decisions.
 - [Decision failure patterns](docs/research/decision-failure-patterns.md):
   how real agent-session decisions went wrong and had to be reversed.
+
+## Evidence for an acceptance decision
+
+Put the observed result, coverage, and a dated source beside each `accept`
+goal. The browser shows the first source and lets the reader expand the rest.
+A full-revision GitHub file permalink opens in a separate tab using the
+reader's GitHub access. Other references remain readable as text.
+
+For a private excerpt, run `utp attach "receipt.txt" --json` from the project
+and copy the returned `source` into the goal's `evidence` entry. The reviewer
+can open that file from the card or its entry in protected review history.
+Each file can be up to 8 MiB. A project holds up to 128 MiB and 256 distinct
+files. Store larger originals with the producer. Review pages reference
+attachments separately so opening the card does not load the file.
+
+On a level-two acceptance card the browser can restore unsaved choices and
+notes on reload in the same tab. The reader can clear the draft or preview
+the answers. Only Save records a decision. Saving, expiry, and closing the tab
+end draft recovery. The review also works with JavaScript disabled.
 
 ## Try it
 

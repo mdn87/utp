@@ -11,6 +11,10 @@ import { itemPrompts } from "../core/items.js";
 import { waiverNotes } from "../core/quality.js";
 import { CLARITY_FEEDBACK, SURENESS, type Actor, type AnswerRecord, type RequestBody } from "../core/types.js";
 import { reviewStyle, themeColor } from "./review-style.js";
+import { goalEvidenceHtml } from "./evidence-html.js";
+import { acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
+import { escapeText } from "./html-text.js";
+export { escapeText } from "./html-text.js";
 
 const playComparisons = `document.addEventListener("click", (event) => {
   const pair = event.target instanceof Element && event.target.closest("[data-play-comparison]")?.closest("article");
@@ -36,11 +40,6 @@ const UNDO_LABELS: Record<string, string> = {
 
 export const cardHasAuthorization = (body: RequestBody): boolean =>
   body.kind === "approve" || (body.options ?? []).some((o) => !!o.authorization);
-
-export function escapeText(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
 
 function notice(text: string): string {
   return `<p class="preserve">${escapeText(text)}</p>`;
@@ -72,7 +71,7 @@ function revisionBannerHtml(diff: RevisionDiff): string {
   return `<aside class="revision-banner" aria-label="Revision changes"><p class="banner-title">Updated from rev ${diff.from_revision} &rarr; rev ${diff.to_revision}</p><ul>${bullets.join("")}</ul></aside>`;
 }
 
-function itemDetailHtml(body: RequestBody, itemId: string): string {
+function itemDetailHtml(body: RequestBody, itemId: string, evidencePath?: string): string {
   if (body.kind === "handoff") {
     const step = body.steps?.find((s) => s.id === itemId);
     if (!step) return "";
@@ -88,9 +87,8 @@ function itemDetailHtml(body: RequestBody, itemId: string): string {
   if (body.kind === "accept") {
     const goal = body.goals?.find((g) => g.id === itemId);
     if (!goal) return "";
-    const ev = (goal.evidence ?? []).map((e) =>
-      `<li>${escapeText(`${e.claim} (${e.kind}, ${e.source}, ${e.date})`)}</li>`).join("");
-    return `<p class="muted">Coverage: ${escapeText(goal.coverage?.replaceAll("_", " ") ?? "")}</p>${ev ? `<ul class="item-evidence">${ev}</ul>` : ""}`;
+    return `<p class="muted">Coverage: ${escapeText(goal.coverage?.replaceAll("_", " ") ?? "")}</p>${goalEvidenceHtml(goal.evidence ?? [],
+      evidencePath ? index => `${evidencePath}/${index}` : undefined)}`;
   }
   if (body.kind === "assumptions") {
     const item = body.assumptions?.find((a) => a.id === itemId);
@@ -101,6 +99,7 @@ function itemDetailHtml(body: RequestBody, itemId: string): string {
 }
 
 export interface SavedHtmlOptions {
+  draftScope?: string;
   receipt?: BrowserBatchReceipt;
   remainingQuestions?: string[];
   pickupHtml?: string;
@@ -114,7 +113,12 @@ export interface PinContext {
   returnTo: string;
 }
 
-export type BrowserReview = ReviewView & { pinContext?: PinContext; sourceHistoryPath?: string };
+export type BrowserReview = ReviewView & {
+  pinContext?: PinContext;
+  sourceHistoryPath?: string;
+  draft?: { scope: string; expires: number };
+  evidencePath?: string;
+};
 
 // Buttons inside an answer or follow-up form submit this separate form so answers never travel with a pin.
 export function pinForm(returnTo: string): string {
@@ -272,7 +276,7 @@ export function savedHtml(review: BrowserReview, answers: RecordedBrowserAnswer[
     : "";
   const revealBlocks = (opts.reveals ?? []).map(({ question, reveal }) => blindRevealHtml(reveal, question)).join("");
   return page("Answers saved", `<h1>Answers saved</h1>${review.pinContext ? pinForm(review.pinContext.returnTo) : ""}<p class="receipt">${summary}</p>
-    ${opts.pickupHtml ?? ""}${remaining}${contextHtml(review)}
+    ${opts.draftScope ? clearAcceptanceDraft(opts.draftScope) : ""}${opts.pickupHtml ?? ""}${remaining}${contextHtml(review)}
     ${rows ? `<dl aria-label="Saved answers">${rows}</dl>` : ""}
     ${revealBlocks}
     ${clarRows ? `<dl aria-label="Held for clarification">${clarRows}</dl>` : ""}
@@ -286,6 +290,9 @@ export interface ReviewHtmlOptions {
 }
 
 export function reviewHtml(review: BrowserReview, token: string, message?: string, form?: URLSearchParams, opts: ReviewHtmlOptions = {}): string {
+  const draftable = (item: ReviewView["items"][number]) => item.body.kind === "accept" && item.body.level < 3
+    && !cardHasAuthorization(item.body) && !item.clarification;
+  const draft = review.items.some(draftable) ? review.draft : undefined;
   const field = (name: string): string => escapeText(form?.get(name) ?? "");
   const checked = (name: string, value: string): string => form?.get(name) === value ? " checked" : "";
   const chipGroup = (name: string, label: string, choices: readonly (readonly [string, string])[]): string => {
@@ -302,7 +309,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     const undoLabel = UNDO_LABELS[b.stakes.reversibility] ?? b.stakes.reversibility;
     const stakesClass = b.stakes.reversibility === "one_way" ? "badge-danger" : b.stakes.reversibility === "costly" ? "badge-warn" : "badge-easy";
     const parts = [
-      `<article><h2>${escapeText(b.question)}</h2>`,
+      `<article${draft && draftable(item) ? ` data-draft-card="${escapeText(item.id)}@${item.revision}"` : ""}><h2>${escapeText(b.question)}</h2>`,
       `<p class="card-badges"><span class="badge">${escapeText(kindLabel)}</span><span class="badge ${stakesClass}">${escapeText(undoLabel)}</span><span class="badge">Level ${b.level}</span></p>`,
     ];
     const prior = earlierCard(review.follow_up, b);
@@ -341,7 +348,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     for (const evidence of b.evidence ?? []) parts.push(notice(`${evidence.claim} (${evidence.kind}, ${evidence.source}, ${evidence.date})`));
     if (b.kind !== "notice") {
       for (const [n, prompt] of itemPrompts(b).entries()) {
-        const detail = itemDetailHtml(b, prompt.id);
+        const detail = itemDetailHtml(b, prompt.id, review.evidencePath ? `${review.evidencePath}/${item.id}@${item.revision}/${n}` : undefined);
         parts.push(`<fieldset class="item-card"><legend>${escapeText(prompt.id)} · ${escapeText(prompt.label)}</legend>${detail}<div class="item-choices">`, ...prompt.choices.map((choice) =>
           `<label class="option"><input type="radio" name="item-${index}-${n}" value="${escapeText(choice)}"${checked(`item-${index}-${n}`, choice)}><span>${escapeText(choice.replaceAll("_", " "))}</span></label>`), "</div>");
         if (prompt.detailLabel) parts.push(`<label>${escapeText(prompt.detailLabel)}<textarea name="detail-${index}-${n}" rows="2">${field(`detail-${index}-${n}`)}</textarea></label>`);
@@ -448,12 +455,13 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     ${review.sourceHistoryPath ? `<p><a href="${escapeText(review.sourceHistoryPath)}">View source review</a></p>` : ""}
     ${contextHtml(review.follow_up && review.intent ? { ...review, intent: { ...review.intent, already_done: undefined } } : review)}
     ${statusBanner}${message ? `<p role="alert" class="error">${escapeText(message)}</p>` : ""}
-    <form method="post" id="review-form"><input type="hidden" name="presentation" value="${escapeText(token)}">
+    <form method="post" id="review-form"${draft ? ` data-draft-scope="${draft.scope}" data-draft-expires="${draft.expires}"${form ? " data-server-values" : ""}` : ""}><input type="hidden" name="presentation" value="${escapeText(token)}">
     ${defaults.join("")}${cards.join("")}
+    ${draft ? '<p hidden data-draft-status role="status">Unsaved acceptance choices are kept in this tab.</p><button type="button" hidden data-discard-draft class="button-secondary">Clear unsaved acceptance choices</button>' : ""}
     <div class="form-actions">
       <button type="submit" name="preview" value="1" class="button-secondary">Check combined plan</button>
       <button type="submit">${opts.previewLines?.length ? "Confirm and save" : "Save answers"}</button>
-    </div></form>${videoScript}`);
+    </div></form>${videoScript}${draft ? acceptanceDraftTag : ""}`);
 }
 
 export function page(title: string, body: string): string {
