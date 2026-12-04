@@ -132,8 +132,13 @@ def check_gallery(browser, url, width, output, engine):
     try:
         page.goto(url)
         assert page.locator("main > section").count() == 9
+        page.locator('[data-option="queue"]').click()
+        assert "Calendar slots" in page.locator("#plan-detail").inner_text()
         page.locator('[data-option="lottery"]').click()
         assert "Sunday draw" in page.locator("#plan-detail").inner_text()
+        assert "Proposed fix:" in page.locator("#review-note").inner_text()
+        page.locator("#review-next").click()
+        assert page.locator('#code-review .code li[data-line="5"].hl').count() == 1
         page.locator('[data-note="n2"]').click()
         assert "time zone" in page.locator("#review-note").inner_text()
         page.locator("#review-filter").check()
@@ -141,19 +146,31 @@ def check_gallery(browser, url, width, output, engine):
         page.locator('[data-variant="contrast"]').click()
         assert page.locator("#design-preview").get_attribute("data-look") == "contrast"
         page.locator('[data-variant="all"]').click()
+        page.locator('[data-case="long"]').click()
         assert page.locator("#design-comparison article:visible").count() == 3
+        assert "rotary hammer drill" in page.locator("#design-comparison").inner_text()
+        page.locator('[data-case="unavailable"]').click()
+        assert "Join waitlist" in page.locator("#design-comparison").inner_text()
         if output:
             page.locator("#design").screenshot(path=output / f"{engine}-design-{width}.png")
         page.get_by_role("radio", name="3 m ladder").check()
         page.locator("#proto-next").click()
+        page.locator("#proto-days").select_option("2")
+        page.locator("#proto-next").click()
+        page.locator("#proto-next").click()
+        assert "3 m ladder for 2 days" in page.locator('[data-screen="3"]').inner_text()
+        page.locator("#proto-edit-days").click()
         page.locator("#proto-days").select_option("7")
         page.locator("#proto-next").click()
         page.locator("#proto-next").click()
         assert "3 m ladder for 7 days" in page.locator('[data-screen="3"]').inner_text()
+        assert "Updated reservation" in page.locator('[data-screen="3"]').inner_text()
         page.locator('[data-node="jobs"]').click()
         assert "Runs hourly" in page.locator("#node-detail").inner_text()
+        assert page.locator('[data-edge="db jobs"].journey').count() == 1
         page.locator('#node-detail [data-goto="sms"]').click()
         assert "SMS relay" in page.locator("#node-detail h3").inner_text()
+        assert page.locator('[data-edge="db jobs"].journey').count() == 1
         page.locator("#deck-next").click()
         assert "Slide 2" in page.locator("#deck-count").inner_text()
         page.locator("#deck-stage").press("ArrowLeft")
@@ -162,6 +179,8 @@ def check_gallery(browser, url, width, output, engine):
         assert page.locator('[data-depth-panel="reasoning"]').is_visible()
         page.locator("#research-lead").fill("48")
         assert "48 h" in page.locator("#research-out").inner_text()
+        assert "Low confidence" in page.locator("#research-conf").inner_text()
+        assert page.locator("#report-rows tr").first.get_attribute("data-status") == "unknown"
         page.locator("#report-filter").select_option("unknown")
         assert "2 of 5" in page.locator("#report-count").inner_text()
         page.locator('#report-rows tr:visible summary').first.click()
@@ -171,6 +190,9 @@ def check_gallery(browser, url, width, output, engine):
         page.locator("#editor-export").click()
         assert page.locator("#editor-output").input_value() == ""
         loan_days.fill("9")
+        page.locator('[name="lateFees"]').check()
+        page.locator('#editor-diff [data-revert="lateFees"]').click()
+        assert not page.locator('[name="lateFees"]').is_checked()
         page.locator("#editor-export").click()
         assert json.loads(page.locator("#editor-output").input_value())["changes"] == {"loanDays": {"from": 7, "to": 9}}
         page.locator("#editor-reset").click()
