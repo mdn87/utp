@@ -44,6 +44,29 @@ decision whose basis has changed. Start with:
 
 ## Evidence for an acceptance decision
 
+### Optional HTML artifacts
+
+Open **Review formats** in the protected inbox to try nine original examples. Compare design variants, click through a prototype or diagram, present a deck, inspect a report or edit settings. **Download example** saves an individual interactive page. Run `utp formats --file gallery.html` for the complete offline gallery or `utp formats diagram` to look up a format. Browsing the gallery creates no questions.
+
+For an actual decision, the agent can attach one self-contained HTML file with `utp attach queue-map.html --json` and put its returned reference on the existing card:
+
+```json
+{
+  "artifact": {
+    "format": "diagram",
+    "title": "Follow a queued import from intake to retry",
+    "source": "utp-attachment:<digest-from-attach>/queue-map.html",
+    "revision": "import-plan-v3",
+    "generated_at": "2026-11-10T12:00:00Z",
+    "use": "decide"
+  }
+}
+```
+
+The default `auto` opens the artifact when the author marks it as needed for the decision. Background references open on demand. Choose `utp flush --view plain` for a compact handoff or `--view rich` to open an attached reference. Set `UTP_REVIEW_VIEW` to choose the default for a session. Ordinary coding decisions keep their usual route. An editor can offer a draft change for the reviewer to include in a saved note. [Authoring and export guide](adapters/utp-workflow.md#2-independent-work-batching-and-upfront-channel-routing)
+
+### Dated sources and protected files
+
 Put the observed result, coverage, and a dated source beside each `accept`
 goal. The browser shows the first source and lets the reader expand the rest.
 A full-revision GitHub file permalink opens in a separate tab using the

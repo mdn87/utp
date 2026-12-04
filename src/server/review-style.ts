@@ -163,6 +163,9 @@ img { display: block; max-width: 100%; max-height: 36rem; object-fit: contain; b
 .compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.5rem, 2vw, 1.25rem); margin: 1rem 0; }
 .compare figure { min-width: 0; margin: 0; padding: clamp(.5rem, 2vw, 1rem); border: 1px solid var(--line); border-radius: .5rem; background: #0c1017; }
 .compare img, .compare video { display: block; width: 100%; height: auto; border-radius: .5rem; }
+.review-artifact { margin: 1rem 0; }
+.review-artifact summary { cursor: pointer; font-weight: 600; }
+.review-artifact iframe { display: block; width: 100%; height: clamp(22rem, 65vh, 44rem); margin: .5rem 0; border: 1px solid var(--line); border-radius: .5rem; background: white; }
 .blind-reveal { border-color: var(--cyan-edge); }
 fieldset { min-inline-size: 0; padding: 0; margin: 1.25rem 0; border: 0; }
 legend { max-width: 100%; padding: 0; font-weight: 600; }

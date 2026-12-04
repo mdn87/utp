@@ -23,9 +23,12 @@ test("protected history replays the saved goal, file and batch duration without 
   const id = (service.global("project.create", { name: "Sample receipt" }, actor)!.project as ProjectInfo).id;
   const engine = service.engine(id) as Engine;
   const sample = "The receipt appeared once.";
+  const exhibit = "<!doctype html><title>Receipt flow</title><details><summary>Send</summary>Receipt arrives</details>";
+  const file = putAttachment(service.storesDir, id, { name: "flow.html", data: Buffer.from(exhibit).toString("base64") });
   const upload = putAttachment(service.storesDir, id, { name: "signed excerpt.txt", data: Buffer.from(sample).toString("base64") });
   const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFLsAAAAASUVORK5CYII=";
   const card = engine.run("ask", { body: { kind: "accept", question: "Can you tell it arrived?", why_now: "A partial answer changes the wording.",
+    artifact: { title: "Receipt flow", format: "prototype", source: file.source, revision: "v3", generated_at: "2026-10-12T12:00:00Z" },
     previews: [{ label: "Receipt copy", text: "Your message arrived." }, { label: "Receipt screenshot", media_type: "image/png", data: pixel }],
     level: 2, level_reason: "The reader judges the message.", stakes: { reversibility: "easy" }, goals: [{ id: "receipt",
       goal: "I can leave the page.", coverage: "covered", evidence: [{ kind: "observed", claim: "One confirmation appeared.",
@@ -45,6 +48,16 @@ test("protected history replays the saved goal, file and batch duration without 
     return { status, body, meta };
   };
   const target = new URL(String(opened.url)).pathname;
+  const pending = engine.run("show", { id: review }, actor).review;
+  assert.match((await visit("/")).body, /href="\/formats"/);
+  const gallery = await visit("/formats");
+  assert.equal(gallery.status, 200);
+  assert.match(gallery.meta["content-security-policy"]!, /sandbox allow-scripts allow-downloads;/);
+  for (const format of ["plan", "code-review", "design", "prototype", "diagram", "deck", "research", "report", "editor"]) {
+    assert.ok(gallery.body.includes(`data-download="${format}"`));
+  }
+  assert.equal((await visit("/formats", { host: "elsewhere.invalid" })).status, 403);
+  assert.deepEqual(engine.run("show", { id: review }, actor).review, pending);
   const presented = await visit(target);
   const token = /name="presentation" value="([\w-]+)"/.exec(presented.body)![1]!;
   const saved = await visit(target, { cookie: presented.meta["set-cookie"]!.split(";")[0]!, origin: pages.origin.origin,
@@ -55,6 +68,15 @@ test("protected history replays the saved goal, file and batch duration without 
   const historyPath = `/history/${id}/${review}`;
   const receipt = await visit(historyPath);
   assert.equal(receipt.status, 200);
+  const artifact = `${historyPath}/evidence/${card.id}@1/artifact`;
+  assert.ok(receipt.body.includes(artifact));
+  assert.doesNotMatch(receipt.body, /data-add-export>|\<summary\>Send/);
+  assert.match((await visit(artifact)).meta["content-disposition"]!, /attachment/);
+  const frame = await visit(artifact, { "sec-fetch-dest": "iframe" });
+  assert.match(frame.body, /data:text\/html;charset=utf-8;base64,/);
+  assert.equal((await visit(artifact)).body, exhibit);
+  assert.match(frame.meta["content-security-policy"]!, /sandbox allow-scripts;/);
+  assert.equal((await visit(artifact.replace("@1", "@2"))).status, 404);
   for (const value of ["I can leave the page.", "One confirmation appeared.", "signed excerpt.txt", "including interruptions", "accepted",
     "Your message arrived.", "Receipt screenshot"]) {
     assert.ok(receipt.body.includes(value), value);

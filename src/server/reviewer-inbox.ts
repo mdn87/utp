@@ -8,6 +8,7 @@ import { EXIT, type Actor } from "../core/types.js";
 import { escapeText, page, pinForm, pinnedDecisionsHtml } from "./review-html.js";
 import type { DecisionPin } from "../core/decision-pins.js";
 import { handleHistory, historySearch } from "./history-page.js";
+import { formatGallery, sendIsolatedHtml } from "./artifact-html.js";
 import { answerable, ReviewPages, sendHtml } from "./review-page.js";
 import { normalizeRemote, type ProjectInfo, type Service } from "./service.js";
 
@@ -96,6 +97,7 @@ export async function handleReviewerInbox(req: IncomingMessage, res: ServerRespo
   const unavailable = (code: number) => sendHtml(res, code, page("Review unavailable", "<h1>Review unavailable</h1>"));
   if (req.headers.host?.toLowerCase() !== pages.origin.host) return unavailable(403);
   const path = req.url ?? "";
+  if (path === "/formats" && req.method === "GET") return sendIsolatedHtml(res, formatGallery(), true);
   if (path.startsWith("/review/")) return pages.handle(req, res, readBody, true);
   const pin = /^\/pins\/(prj-[a-f0-9]{12})\/(R-[A-Za-z0-9-]+@\d+)\/(pin|unpin)$/.exec(path);
   if (pin && req.method === "POST") {
@@ -188,7 +190,7 @@ export async function handleReviewerInbox(req: IncomingMessage, res: ServerRespo
       ? `<section class="recent-section" aria-label="Recent and in flight"><h3>Recent &amp; In Flight</h3>${recentEntries
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 10).map((e) => e.html).join("")}</section>`
       : "";
-    return sendHtml(res, 200, page("Review inbox", `<h1>Review inbox</h1>${historySearch()}
+    return sendHtml(res, 200, page("Review inbox", `<h1>Review inbox</h1><nav><a href="/formats">Review formats</a></nav>${historySearch()}
       ${pinSections.length ? pinForm("/") + pinSections.join("") : ""}${sections.join("") || empty}${recentHtml}`));
   }
   const open = /^\/open\/(prj-[a-f0-9]{12})\/(V-[A-Za-z0-9-]+)$/.exec(path);

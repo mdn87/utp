@@ -94,9 +94,9 @@ footer{color:var(--muted);padding-bottom:3rem}
 <body>
 <a class="skip" href="#main">Skip to the gallery</a>
 <header class="top wrap">
-<h1>Nine ways to hand off work as one HTML page</h1>
-<p class="lede">Each section below is a small, working example of an HTML handoff for the same fictional project, <strong>Tidepool</strong>, a neighborhood tool-lending shelf. Try the controls, then download any example as a standalone file that opens offline.</p>
-<p class="notice"><strong>Illustrative data.</strong> Tidepool, its people, numbers, code and findings are invented for teaching. Nothing here is real or submitted anywhere.</p>
+<h1>Nine ways to review a project</h1>
+<p class="lede">Compare designs, try a reservation, follow the system diagram or edit the settings for <strong>Tidepool</strong>, a fictional neighborhood tool library. Download any example to use it offline.</p>
+<p class="notice"><strong>Illustrative data.</strong> The people, code and pilot results are examples.</p>
 </header>
 <nav id="toc" aria-label="Gallery sections">
 <ul>
@@ -108,7 +108,7 @@ footer{color:var(--muted);padding-bottom:3rem}
 <main id="main" class="wrap" tabindex="-1">
 
 <section id="plan" class="card" aria-labelledby="plan-h">
-<div class="sec-head"><h2 id="plan-h">1 · Plan: compare alternatives</h2><button type="button" class="ghost" data-download="plan" aria-label="Download the plan example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="plan-h">Compare three reservation plans</h2><button type="button" class="ghost" data-download="plan" aria-label="Download the plan example as standalone HTML">Download example</button></div>
 <p class="kicker">How should members reserve a tool? Pick an option to compare its trade-offs against the shared rollout.</p>
 <div class="row" role="group" aria-label="Reservation options">
 <button type="button" data-option="queue" aria-pressed="false">A · First-come queue</button>
@@ -123,7 +123,7 @@ footer{color:var(--muted);padding-bottom:3rem}
 </section>
 
 <section id="code-review" class="card" aria-labelledby="cr-h">
-<div class="sec-head"><h2 id="cr-h">2 · Code review: annotated change</h2><button type="button" class="ghost" data-download="code-review" aria-label="Download the code review example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="cr-h">Review the proposed reservation code</h2><button type="button" class="ghost" data-download="code-review" aria-label="Download the code review example as standalone HTML">Download example</button></div>
 <p class="kicker">A proposed <code>reserve.js</code>. Numbered markers carry review notes; select one to read it beside the code.</p>
 <div class="split">
 <ol class="code" aria-label="reserve.js, proposed version">
@@ -145,12 +145,13 @@ footer{color:var(--muted);padding-bottom:3rem}
 </section>
 
 <section id="design" class="card" aria-labelledby="design-h">
-<div class="sec-head"><h2 id="design-h">3 · Design: component variants</h2><button type="button" class="ghost" data-download="design" aria-label="Download the design example as standalone HTML">Download example</button></div>
-<p class="kicker">One real tool card, three variants. Switch between them to see the same markup restyled.</p>
+<div class="sec-head"><h2 id="design-h">Compare three designs for a tool card</h2><button type="button" class="ghost" data-download="design" aria-label="Download the design example as standalone HTML">Download example</button></div>
+<p class="kicker">See how spacing, contrast and supporting details change the same listing. Compare all three to choose a direction.</p>
 <div class="row" role="group" aria-label="Tool card variant">
 <button type="button" data-variant="comfortable" aria-pressed="true">Comfortable</button>
 <button type="button" data-variant="compact" aria-pressed="false">Compact</button>
 <button type="button" data-variant="contrast" aria-pressed="false">High contrast</button>
+<button type="button" data-variant="all" aria-pressed="false">Compare all three</button>
 </div>
 <div class="split">
 <div id="design-preview" class="preview" data-look="comfortable">
@@ -158,10 +159,11 @@ footer{color:var(--muted);padding-bottom:3rem}
 </div>
 <div id="design-spec" class="panel" aria-live="polite"></div>
 </div>
+<div id="design-comparison" class="split" hidden></div>
 </section>
 
 <section id="prototype" class="card" aria-labelledby="proto-h">
-<div class="sec-head"><h2 id="proto-h">4 · Prototype: click through a flow</h2><button type="button" class="ghost" data-download="prototype" aria-label="Download the prototype example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="proto-h">Try the reservation flow</h2><button type="button" class="ghost" data-download="prototype" aria-label="Download the prototype example as standalone HTML">Download example</button></div>
 <p class="kicker">The reservation flow on a phone. Your choices carry through to the confirmation.</p>
 <ol class="stepper" id="proto-steps"><li aria-current="step">Pick a tool</li><li>Loan length</li><li>Confirm</li><li>Done</li></ol>
 <div class="phone">
@@ -177,7 +179,7 @@ footer{color:var(--muted);padding-bottom:3rem}
 </section>
 
 <section id="diagram" class="card" aria-labelledby="diagram-h">
-<div class="sec-head"><h2 id="diagram-h">5 · Diagram: connected system</h2><button type="button" class="ghost" data-download="diagram" aria-label="Download the diagram example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="diagram-h">Explore the lending system diagram</h2><button type="button" class="ghost" data-download="diagram" aria-label="Download the diagram example as standalone HTML">Download example</button></div>
 <p class="kicker">Tidepool's parts and how they talk. Select a node to see its role and highlight its connections.</p>
 <div class="split">
 <div class="graph" role="group" aria-label="System diagram">
@@ -198,7 +200,7 @@ footer{color:var(--muted);padding-bottom:3rem}
 </section>
 
 <section id="deck" class="card" aria-labelledby="deck-h">
-<div class="sec-head"><h2 id="deck-h">6 · Deck: short pitch</h2><button type="button" class="ghost" data-download="deck" aria-label="Download the deck example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="deck-h">Present the four-slide pilot proposal</h2><button type="button" class="ghost" data-download="deck" aria-label="Download the deck example as standalone HTML">Download example</button></div>
 <p class="kicker">Use the buttons, or focus the slide and press ← / → (Home and End jump).</p>
 <div class="deck" id="deck-stage" tabindex="0" aria-roledescription="slide deck" aria-label="Pilot pitch. Use left and right arrow keys to change slides.">
 <div data-slide role="group" aria-roledescription="slide" aria-label="1 of 4"><h3>Borrow it, don't buy it</h3><p>Tidepool lends 40 shared tools to one street. Most drills are used for 13 minutes in their lifetime.*</p></div>
@@ -210,7 +212,7 @@ footer{color:var(--muted);padding-bottom:3rem}
 </section>
 
 <section id="research" class="card" aria-labelledby="research-h">
-<div class="sec-head"><h2 id="research-h">7 · Research: explorable explanation</h2><button type="button" class="ghost" data-download="research" aria-label="Download the research example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="research-h">Explore the reminder research</h2><button type="button" class="ghost" data-download="research" aria-label="Download the research example as standalone HTML">Download example</button></div>
 <p class="kicker">Question: why do tools come back late? Choose how deep to go, then play with the toy model.</p>
 <div class="row" role="group" aria-label="Explanation depth">
 <button type="button" data-depth="short" aria-pressed="true">In one line</button>
@@ -233,7 +235,7 @@ footer{color:var(--muted);padding-bottom:3rem}
 </section>
 
 <section id="report" class="card" aria-labelledby="report-h">
-<div class="sec-head"><h2 id="report-h">8 · Report: findings with evidence</h2><button type="button" class="ghost" data-download="report" aria-label="Download the report example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="report-h">Check the evidence in the pilot report</h2><button type="button" class="ghost" data-download="report" aria-label="Download the report example as standalone HTML">Download example</button></div>
 <p class="kicker">Pilot results (illustrative). Filter by how well each finding is supported; open the evidence to check it.</p>
 <div class="row"><label for="report-filter">Show</label><select id="report-filter"><option value="all">All findings</option><option value="verified">Verified</option><option value="partial">Partly supported</option><option value="unknown">Unknown</option></select><span id="report-count" aria-live="polite"></span></div>
 <div class="table-wrap"><table><caption>Pilot findings, weeks 3–6</caption>
@@ -250,11 +252,11 @@ footer{color:var(--muted);padding-bottom:3rem}
 </section>
 
 <section id="editor" class="card" aria-labelledby="editor-h">
-<div class="sec-head"><h2 id="editor-h">9 · Editor: change settings, export the changes</h2><button type="button" class="ghost" data-download="editor" aria-label="Download the editor example as standalone HTML">Download example</button></div>
+<div class="sec-head"><h2 id="editor-h">Edit the loan settings and export your changes</h2><button type="button" class="ghost" data-download="editor" aria-label="Download the editor example as standalone HTML">Download example</button></div>
 <p class="kicker">Adjust the shelf settings. Export produces JSON containing only what you changed, ready to copy.</p>
 <form id="editor-form" class="form-grid">
 <label>Shelf name <input name="shelfName" value="Elm Street Tool Shelf"></label>
-<label>Default loan length (days) <input name="loanDays" type="number" min="1" max="14" value="7"></label>
+<label>Default loan length (days) <input name="loanDays" type="number" min="1" max="14" required value="7"></label>
 <label>Reminder <select name="reminder"><option value="none">None</option><option value="1d" selected>1 day before due</option><option value="3d">3 days before due</option></select></label>
 <label>Waitlist cap: <output id="editor-cap">3</output><input name="waitlistCap" type="range" min="0" max="10" value="3"></label>
 <label class="check"><input name="lateFees" type="checkbox"> Charge late fees</label>
@@ -267,13 +269,12 @@ footer{color:var(--muted);padding-bottom:3rem}
 <p id="editor-status" role="status"></p>
 </section>
 </main>
-<footer class="wrap"><p>Original teaching gallery. All data is illustrative; this page makes no network requests and cannot submit decisions.</p></footer>
 <script>
 (() => {
   "use strict";
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const esc = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const press = (btns, on) => btns.forEach((b) => b.setAttribute("aria-pressed", String(b === on)));
   const group = (sel, fn) => { const btns = $$(sel); btns.forEach((b) => b.addEventListener("click", () => { press(btns, b); fn(b); })); return btns; };
   const off = (b, yes) => b.setAttribute("aria-disabled", String(yes));
@@ -282,6 +283,11 @@ footer{color:var(--muted);padding-bottom:3rem}
     const id = btn.dataset.download, root = document.documentElement.cloneNode(true);
     root.querySelectorAll("main > section").forEach((s) => { if (s.id !== id) s.remove(); });
     root.querySelectorAll("#toc, [data-download]").forEach((n) => n.remove());
+    const title = root.querySelector("main h2").textContent;
+    root.querySelector("title").textContent = title + " · Tidepool";
+    root.querySelector("h1").textContent = "Tidepool tool library";
+    root.querySelector(".lede").remove();
+    root.querySelector(".skip").textContent = "Skip to the example";
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["<!doctype html>\n" + root.outerHTML], { type: "text/html" }));
     a.download = `tidepool-${id}.html`;
@@ -299,7 +305,7 @@ footer{color:var(--muted);padding-bottom:3rem}
   if (planOut) {
     const show = (k) => {
       const p = PLAN[k];
-      planOut.innerHTML = `<h3>${esc(p.t)}${p.rec ? ' <span class="pill ok">Recommended</span>' : ""}</h3><p>${esc(p.s)}</p><dl class="meters">${AXES.map((ax, i) => `<dt>${ax}</dt><dd><meter min="0" max="5" value="${p.m[i]}"></meter> ${p.m[i]}/5</dd>`).join("")}</dl><h4>Risks</h4><ul>${p.r.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
+      planOut.innerHTML = `<h3>${esc(p.t)}${p.rec ? ' <span class="pill ok">Recommended</span>' : ""}</h3><p>${esc(p.s)}</p><dl class="meters">${AXES.map((ax, i) => `<dt>${ax}</dt><dd><meter min="0" max="5" value="${p.m[i]}"></meter> ${p.m[i]} of 5</dd>`).join("")}</dl><h4>Risks</h4><ul>${p.r.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
     };
     group("#plan [data-option]", (b) => show(b.dataset.option));
     const start = $("#plan [data-option][aria-pressed=true]");
@@ -323,6 +329,7 @@ footer{color:var(--muted);padding-bottom:3rem}
     }));
     $("#review-filter").addEventListener("change", (e) => {
       btns.forEach((b) => { b.hidden = e.target.checked && b.dataset.sev !== "blocking"; });
+      if (btns.some((b) => b.hidden && b.getAttribute("aria-pressed") === "true")) btns.find((b) => !b.hidden).click();
     });
   }
 
@@ -333,9 +340,26 @@ footer{color:var(--muted);padding-bottom:3rem}
   };
   const preview = $("#design-preview");
   if (preview) {
-    const set = (v) => { preview.dataset.look = v; $("#design-spec").textContent = SPEC[v]; };
+    const comparison = $("#design-comparison");
+    const set = (v) => {
+      preview.parentElement.hidden = v === "all";
+      comparison.hidden = v !== "all";
+      if (v === "all") {
+        comparison.replaceChildren();
+        $$("#design [data-variant]").filter((b) => b.dataset.variant !== "all").forEach((b) => {
+          const item = document.createElement("div"), heading = document.createElement("h3");
+          heading.textContent = b.textContent;
+          item.dataset.look = b.dataset.variant;
+          item.append(heading, preview.querySelector("article").cloneNode(true));
+          comparison.append(item);
+        });
+      } else {
+        preview.dataset.look = v;
+        $("#design-spec").textContent = SPEC[v];
+      }
+    };
     group("#design [data-variant]", (b) => set(b.dataset.variant));
-    set(preview.dataset.look || "comfortable");
+    set($("#design [data-variant][aria-pressed=true]").dataset.variant);
   }
 
   const screens = $$("#prototype [data-screen]");
@@ -443,6 +467,9 @@ footer{color:var(--muted);padding-bottom:3rem}
       return out;
     };
     const update = () => {
+      output.value = "";
+      off(copy, true);
+      status.textContent = "";
       $("#editor-cap").textContent = form.elements.waitlistCap.value;
       const n = Object.keys(changes()).length;
       $("#editor-pending").textContent = n ? `${n} changed setting${n === 1 ? "" : "s"} ready to export.` : "No changes yet.";
@@ -451,14 +478,15 @@ footer{color:var(--muted);padding-bottom:3rem}
     form.addEventListener("change", update);
     form.addEventListener("submit", (e) => e.preventDefault());
     $("#editor-export").addEventListener("click", () => {
+      if (!form.reportValidity()) { status.textContent = "Set a loan length from 1 to 14 days."; return; }
       const diff = changes(), n = Object.keys(diff).length;
       const text = JSON.stringify({ format: "tidepool.settings-changes/v1", illustrative: true, changes: diff }, null, 2);
       output.value = text;
       off(copy, false);
       let msg = `Exported ${n} change${n === 1 ? "" : "s"}.`;
-      if (window.parent !== window) {
-        window.parent.postMessage({ type: "utp.export/v1", text }, "*");
-        msg += " Also sent to the page that embeds this gallery.";
+      if (typeof window.utpExport === "function") {
+        window.utpExport(text);
+        msg += " Review the draft beside your UTP note.";
       }
       status.textContent = msg;
     });

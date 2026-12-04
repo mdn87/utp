@@ -16,13 +16,13 @@ from playwright.sync_api import sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CLI = ROOT / "dist/src/cli/main.js"
+CLI = Path(os.environ.get("UTP_BUILD_DIR", ROOT / "dist")) / "src/cli/main.js"
 BASE = "https://github.com/example/widget/blob/" + "a" * 40 + "/"
 EXCERPT = "The sample receipt appeared once."
 
 
 @contextmanager
-def fixture():
+def fixture(artifact_view=None, editor_bytes=None):
     with TemporaryDirectory(prefix="utp-evidence-") as directory:
         root = Path(directory)
         env = {k: v for k, v in os.environ.items() if not k.startswith("UTP_")}
@@ -58,13 +58,137 @@ def fixture():
                                    "coverage": "partly_covered", "evidence": evidence}]}
                 batch = {"review": {"intent": {"task_title": "Sample receipt", "asked": "Check the receipt.",
                          "doing": "Choose whether the wording needs revision.", "scope_delta": "none"}, "requests": [card]}}
+                if artifact_view:
+                    (root / "editor.html").write_bytes(editor_bytes)
+                    card["artifact"] = {"format": "editor", "title": "Edit the loan settings",
+                        "source": cli("attach", "editor.html")["source"], "revision": "sample-v1",
+                        "generated_at": "2026-10-12T12:00:00Z", "use": "decide"}
                 (root / "batch.json").write_text(json.dumps(batch), encoding="utf-8")
                 cli("check", "batch.json")
-                review = cli("stage", "batch.json", "--flush")["review_id"]
+                view_args = ["--view", artifact_view] if artifact_view else []
+                review = cli("stage", "batch.json", "--flush", *view_args)["review_id"]
                 yield cli, review, cli("page", review)["url"]
             finally:
                 service.terminate()
                 service.wait(timeout=10)
+
+
+def check_editor(browser, mode, editor_bytes):
+    with fixture(mode, editor_bytes) as (cli, review, url):
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        try:
+            page.goto(url)
+            panel = page.locator("details.review-artifact")
+            assert panel.evaluate("e => e.open") == (mode == "auto")
+            if mode == "plain":
+                assert panel.locator("iframe").get_attribute("src") is None
+                panel.locator("summary").click()
+            editor = page.frame_locator("iframe").frame_locator("iframe")
+            editor.locator('[name="loanDays"]').fill("9")
+            editor.locator("#editor-export").click()
+            panel.get_by_role("button", name="Add to my note").wait_for()
+            editor.locator('[name="loanDays"]').fill("10")
+            editor.locator("#editor-export").click()
+            note = page.locator('[name="note-0"]')
+            assert note.input_value() == ""
+            note.fill("Keep the status.")
+            panel.get_by_role("button", name="Add to my note").click()
+            assert json.loads(note.input_value().split("\n", 1)[1])["changes"] == {"loanDays": {"from": 7, "to": 9}}
+            assert cli("show", review)["review"]["items"][0]["answer"] is None
+            page.locator('[name="item-0-0"][value="accepted"]').check()
+            page.get_by_role("button", name="Save answers").click()
+            page.get_by_role("heading", name="Answers saved").wait_for()
+            saved = cli("resume", review)["cards"][0]
+            assert saved["revision"] == 1 and saved["answer"]["items"] == {"receipt": "accepted"}
+            first, exported = saved["answer"]["note"].split("\n", 1)
+            assert first.strip() == "Keep the status."
+            assert json.loads(exported)["changes"] == {"loanDays": {"from": 7, "to": 9}}
+        finally:
+            page.close()
+
+
+@contextmanager
+def gallery_server():
+    # Use the shipping renderer and its actual HTTP headers on a disposable loopback port.
+    module = (CLI.parents[1] / "server/artifact-html.js").resolve().as_uri()
+    script = (
+        'import {createServer} from "node:http";'
+        f'import {{sendIsolatedHtml,formatGallery}} from {json.dumps(module)};'
+        'const server=createServer((req,res)=>sendIsolatedHtml(res,formatGallery(),true));'
+        'server.listen(0,"127.0.0.1",()=>console.log(server.address().port));'
+    )
+    with subprocess.Popen(["node", "--input-type=module", "--eval", script], stdout=subprocess.PIPE, text=True) as service:
+        try:
+            yield "http://127.0.0.1:" + str(int(service.stdout.readline())) + "/formats"
+        finally:
+            service.terminate()
+            service.wait(timeout=10)
+
+
+def check_gallery(browser, url, width, output, engine):
+    page = browser.new_page(viewport={"width": width, "height": 844}, accept_downloads=True)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(url)
+        assert page.locator("main > section").count() == 9
+        page.locator('[data-option="lottery"]').click()
+        assert "Sunday draw" in page.locator("#plan-detail").inner_text()
+        page.locator('[data-note="n2"]').click()
+        assert "time zone" in page.locator("#review-note").inner_text()
+        page.locator("#review-filter").check()
+        assert "blocking" in page.locator("#review-note").inner_text()
+        page.locator('[data-variant="contrast"]').click()
+        assert page.locator("#design-preview").get_attribute("data-look") == "contrast"
+        page.locator('[data-variant="all"]').click()
+        assert page.locator("#design-comparison article:visible").count() == 3
+        if output:
+            page.locator("#design").screenshot(path=output / f"{engine}-design-{width}.png")
+        page.get_by_role("radio", name="3 m ladder").check()
+        page.locator("#proto-next").click()
+        page.locator("#proto-days").select_option("7")
+        page.locator("#proto-next").click()
+        page.locator("#proto-next").click()
+        assert "3 m ladder for 7 days" in page.locator('[data-screen="3"]').inner_text()
+        page.locator('[data-node="jobs"]').click()
+        assert "Runs hourly" in page.locator("#node-detail").inner_text()
+        page.locator('#node-detail [data-goto="sms"]').click()
+        assert "SMS relay" in page.locator("#node-detail h3").inner_text()
+        page.locator("#deck-next").click()
+        assert "Slide 2" in page.locator("#deck-count").inner_text()
+        page.locator("#deck-stage").press("ArrowLeft")
+        assert "Slide 1" in page.locator("#deck-count").inner_text()
+        page.locator('[data-depth="reasoning"]').click()
+        assert page.locator('[data-depth-panel="reasoning"]').is_visible()
+        page.locator("#research-lead").fill("48")
+        assert "48 h" in page.locator("#research-out").inner_text()
+        page.locator("#report-filter").select_option("unknown")
+        assert "2 of 5" in page.locator("#report-count").inner_text()
+        page.locator('#report-rows tr:visible summary').first.click()
+        assert page.locator('#report-rows tr:visible details[open]').count() == 1
+        loan_days = page.locator('[name="loanDays"]')
+        loan_days.fill("15")
+        page.locator("#editor-export").click()
+        assert page.locator("#editor-output").input_value() == ""
+        loan_days.fill("9")
+        page.locator("#editor-export").click()
+        assert json.loads(page.locator("#editor-output").input_value())["changes"] == {"loanDays": {"from": 7, "to": 9}}
+        page.locator("#editor-reset").click()
+        assert page.locator("#editor-output").input_value() == ""
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        with page.expect_download() as event:
+            page.locator('[data-download="editor"]').click()
+        with TemporaryDirectory() as directory:
+            example = Path(directory) / event.value.suggested_filename
+            event.value.save_as(example)
+            page.goto(example.as_uri())
+            assert page.locator("main > section").count() == 1
+            page.locator("#editor-export").click()
+            assert json.loads(page.locator("#editor-output").input_value())["changes"] == {}
+            assert not errors, errors
+            return example.read_bytes()
+    finally:
+        page.close()
 
 
 def repeat_post(page, fields):
@@ -211,6 +335,13 @@ if __name__ == "__main__":
                 for width, enabled in [(390, True), (1280, True), (390, False)]:
                     rows.append(exercise(browser, name, width, enabled, args.output))
                     print(json.dumps(rows[-1]), flush=True)
+                with gallery_server() as url:
+                    for width in [390, 1280]:
+                        editor = check_gallery(browser, url, width, args.output, name)
+                        print(f"{name} exercised nine formats at {width}px and reopened a downloaded editor.", flush=True)
+                for mode in ["auto", "plain"]:
+                    check_editor(browser, mode, editor)
+                    print(f"{name} saved an explicit editor export ({mode}).", flush=True)
                 if name == "chromium":
                     check_overrides(browser)
                     print("Saved all three restored batch actions.", flush=True)

@@ -41,11 +41,17 @@ export function redactText(value: string, denyList: readonly string[] = []): str
   return scrub(value, denyList).text;
 }
 
-export function leakKinds(text: string, denyList: readonly string[] = []): string[] {
+export function leakKinds(text: string, denyList: readonly string[] = [], html = false): string[] {
   const kinds = new Set<string>();
   const scan = (value: unknown): void => {
     if (typeof value === "string") {
-      for (const kind of scrub(value, denyList).kinds) kinds.add(kind);
+      const found = scrub(value, denyList).kinds;
+      // In HTML the slash of </tag> is syntax. Still scan every tag name, attribute, script and text node.
+      if (html && found.includes("absolute path")) {
+        const withoutClosingSlashes = value.replace(/<\/(?=[a-z][a-z0-9-]*\s*>)/gi, "<");
+        if (!scrub(withoutClosingSlashes, []).kinds.includes("absolute path")) found.splice(found.indexOf("absolute path"), 1);
+      }
+      for (const kind of found) kinds.add(kind);
     } else if (Array.isArray(value)) value.forEach(scan);
     else if (value && typeof value === "object") {
       for (const [key, item] of Object.entries(value)) {

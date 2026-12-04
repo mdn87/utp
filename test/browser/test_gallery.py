@@ -1,5 +1,4 @@
 """Static checks for the self-contained HTML handoff gallery (adapters/review-formats.html)."""
-import re
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -128,12 +127,7 @@ def test_editor_export_contract():
     assert output["tag"] == "textarea" and "readonly" in output["attrs"]
     status = next(e for e in g.elements if e["attrs"].get("id") == "editor-status")
     assert status["attrs"].get("role") == "status"
-    assert script.count("postMessage") == 1
-    assert script.count("utp.export/v1") == 1
     assert "const text = JSON.stringify(" in script and "output.value = text" in script
-    assert re.search(
-        r'if \(window\.parent !== window\) \{\s*window\.parent\.postMessage\(\{ type: "utp\.export/v1", text \}, "\*"\);',
-        script,
-    )
     handler = script[script.index('$("#editor-export").addEventListener("click"'):]
-    assert handler.index("postMessage") < handler.index("copy.addEventListener")
+    assert handler.index("form.reportValidity()") < handler.index("window.utpExport(text)") < handler.index("copy.addEventListener")
+    assert "postMessage(" not in script

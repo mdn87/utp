@@ -61,6 +61,30 @@ card so that one option states what they wrote, and ask again.
 
 ## 2. Independent work, batching, and upfront channel routing
 
+First decide whether a person needs to act using the asking ladder above. A routine coding change can proceed. A request to read a report or explore a design can be satisfied by delivering the artifact directly. Neither needs a UTP question just because HTML would be useful.
+
+When a real question is open, ask what the reviewer needs to **see, try, or adjust** to answer it. If a sentence and the consequences suffice, send the ordinary card. Otherwise pick **one** format, tailored to the work:
+
+| Reviewer activity | Format to consider |
+| --- | --- |
+| Weigh directions side by side or inspect milestones and risks | `plan` |
+| Review an annotated diff, follow a PR tour or trace a module's hot path | `code-review` |
+| Compare visual directions, inspect token swatches or see component states together | `design` |
+| Try a clickable flow or tune a transition's duration and easing | `prototype` |
+| Follow an interactive flowchart or inspect a sheet of figures | `diagram` |
+| Walk through an argument slide by slide | `deck` |
+| Explore a concept, example or research question | `research` |
+| Inspect a weekly status report, incident timeline or test evidence with open checks | `report` |
+| Reorder tickets, edit feature flags or tune a prompt and export the changes | `editor` |
+
+See working examples in **Review formats** in the inbox or use `utp formats --file gallery.html` for an offline copy. Make the handoff from the producer's versioned data. Keep generated pages under `artifacts/reviews/` and exclude that directory from routine context collection. Keep original media separate and attach relevant evidence to the card. Use inline CSS, JavaScript and SVG for a self-contained artifact. The protected viewer runs it in an isolated frame with external resources disabled.
+
+Run `utp attach <file.html> --json`. On the ordinary decision card, add `artifact` with `format`, `title`, the returned `source`, the producer's `revision`, and a UTC `generated_at`. Set `use: "decide"` only when interacting with this specific artifact helps determine the answer. Background material defaults to `"reference"`. Explain the decision and consequences in the card itself. Blind ballots use UTP's existing anonymous candidates.
+
+Use `utp flush --view auto|plain|rich` or `utp stage batch.json --flush --view …`. The default `auto` opens a decision artifact and leaves references on demand. `plain` keeps optional artifacts on demand. `rich` opens the supplied artifact for a review. A session can set `UTP_REVIEW_VIEW`, and an explicit flag takes precedence. No setting starts a review or creates an artifact. The normal verification rules still apply.
+
+An editor should display a copyable export. On the user's export gesture it can also call `window.utpExport?.(diff)` with up to 4,000 characters of text. The protected viewer supplies this function to the displayed document. On an ordinary level-two card the reviewer can inspect the export, choose **Add to my note**, select their answer and **Save answers**. Retrieve it with `utp resume <review-id> --json`.
+
 For a substantial handoff, use an `accept` goal when the next action depends
 on the person's judgment. State the result they can inspect, what was
 actually tested, what remains uncertain, and what each answer changes. Put

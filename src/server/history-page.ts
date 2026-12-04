@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { reviewRequestsHash } from "../core/check.js";
 import { comparisonEvidenceHtml, goalEvidenceHtml } from "./evidence-html.js";
-import { sendCardAttachment, sendGoalAttachment } from "./attachments.js";
+import { sendArtifact, sendCardAttachment, sendGoalAttachment } from "./attachments.js";
+import { artifactHtml, artifactScript } from "./artifact-html.js";
 import { itemPrompts } from "../core/items.js";
 import { Engine } from "../core/engine.js";
 import { previousDecision, type HistoryReview } from "../core/review-history.js";
@@ -41,6 +42,7 @@ function historyDetail(context: PinContext, saved: HistoryReview, view: ReviewVi
     return `<article class="history-card" id="${escapeText(card.ref)}"><label class="history-pick"><input type="checkbox" name="card" value="${escapeText(card.ref)}"${checked.has(card.ref) ? " checked" : ""}>
       <strong>${escapeText(card.question)}</strong></label><p class="preserve">${escapeText(previousDecision(card))}</p>
       ${body.summary ? `<p class="muted">${escapeText(body.summary)}</p>` : ""}
+      ${body.artifact ? artifactHtml(body.artifact, `${target}/evidence/${card.ref}/artifact`, false, false) : ""}
       ${items}${evidence}${previews ? `<details><summary>Original previews</summary>${previews}</details>` : ""}
       ${options ? `<details><summary>Original choices</summary><ul>${options}</ul></details>` : ""}
       ${cardPinControl(context, item.id, item.revision, item.answer)}</article>`;
@@ -58,7 +60,7 @@ function historyDetail(context: PinContext, saved: HistoryReview, view: ReviewVi
     <fieldset><legend>Select cards for a follow-up</legend>${error ? `<p role="alert" class="error">${escapeText(error)}</p>` : ""}${cards}</fieldset>
     <label>Follow-up title <span class="muted">(optional)</span><input type="text" name="title" maxlength="80" value="${escapeText(form?.get("title") ?? "")}"></label>
     <label>New ideas <span class="muted">(optional, one per line)</span><textarea name="ideas" rows="3">${escapeText(form?.get("ideas") ?? "")}</textarea></label>
-    <button type="submit">Start follow-up</button></form>`);
+    <button type="submit">Start follow-up</button></form>${view.items.some(i => i.body.artifact) ? artifactScript : ""}`);
 }
 
 export async function handleHistory(req: IncomingMessage, res: ServerResponse, service: Service, pages: ReviewPages,
@@ -87,7 +89,7 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, s
       ${rows || '<p class="empty">No saved reviews match.</p>'}<nav class="form-actions">
       ${pageNumber > 1 ? pager(pageNumber - 1, "Previous page") : ""}${pageNumber < last ? pager(pageNumber + 1, "Next page") : ""}</nav>`));
   }
-  const route = /^\/history\/(prj-[a-f0-9]{12})\/(V-[A-Za-z0-9-]+)(?:(\/follow-up)|\/(evidence|preview)\/(R-[A-Za-z0-9-]+@[1-9]\d*)\/(\d{1,5})(?:\/(\d{1,5}))?)?$/.exec(url.pathname);
+  const route = /^\/history\/(prj-[a-f0-9]{12})\/(V-[A-Za-z0-9-]+)(?:(\/follow-up)|\/(evidence|preview)\/(R-[A-Za-z0-9-]+@[1-9]\d*)\/(artifact|\d{1,5})(?:\/(\d{1,5}))?)?$/.exec(url.pathname);
   const missing = () => sendHtml(res, 404, page("Review history", '<h1>Saved review not found</h1><a href="/history">Review history</a>'));
   if (!route || req.method !== (route[3] ? "POST" : "GET")) return missing();
   if (route[3] && req.headers.origin !== pages.origin.origin) return sendHtml(res, 403, page("Review unavailable", "<h1>Review unavailable</h1>"));
@@ -104,6 +106,10 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, s
     const shown = engine.run("show", { id }, actor).review as ReviewView;
     const item = shown.items.find(card => `${card.id}@${card.revision}` === route[5]);
     if (route[4] === "evidence") {
+      if (route[6] === "artifact") {
+        if (route[7] !== undefined) return missing();
+        return sendArtifact(res, service.storesDir, project, item, req.headers["sec-fetch-dest"] === "iframe");
+      }
       if (route[7] === undefined) return sendCardAttachment(res, service.storesDir, project, item, Number(route[6]));
       return sendGoalAttachment(res, service.storesDir, project, item, Number(route[6]), Number(route[7]));
     }

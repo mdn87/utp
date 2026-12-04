@@ -34,9 +34,17 @@ test("an authenticated agent can attach a file independently of a review and ret
     const twice = await (await upload(s.agentCfg.token)).json() as OpResult;
     assert.equal(twice.source, first.source);
     assert.equal((await (await upload(s.agentCfg.token, { ...payload, project: "prj-000000000000" })).json() as OpResult).code, 40);
-    for (const name of ["../outside.txt", "folder/file.png", "program.html"]) {
+    for (const name of ["../outside.txt", "folder/file.png", "program.js"]) {
       assert.notEqual((await (await upload(s.agentCfg.token, { ...payload, args: { ...payload.args, name } })).json() as OpResult).code, 0);
     }
+    const diagram = { format: "diagram", title: "Import flow", source: "utp-attachment:" + "0".repeat(64) + "/flow.html",
+      revision: "import-v1", generated_at: "2026-10-12T12:00:00Z" };
+    const absent = await s.agent("ask", { body: { ...body(), artifact: diagram } });
+    assert.equal(absent.code, 20);
+    assert.match(JSON.stringify(absent.failures), /Attach the HTML in this project/);
+    const html = await s.agent("attachment.put", { name: "flow.html", data: Buffer.from("<p>Import flow</p>").toString("base64") });
+    assert.equal(html.code, 0);
+    assert.equal((await s.agent("ask", { body: { ...body(), artifact: { ...diagram, source: html.source } } })).code, 0);
     const large = Buffer.alloc(1100 * 1024, 12);
     const concurrent = await Promise.all([1, 2].map(() => s.agent("attachment.put", { name: "sample.wav", data: large.toString("base64") })));
     assert.ok(concurrent.every(row => row.code === 0 && row.bytes === large.length && row.source === concurrent[0]!.source));

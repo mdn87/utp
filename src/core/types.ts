@@ -1,6 +1,7 @@
 // Shapes shared by the engine, the service, and the client.
 
 import type { BlindComparison } from "./blind.js";
+import type { ReviewArtifact } from "./review-artifact.js";
 
 export const KINDS = ["choose", "approve", "handoff", "clarify", "accept", "assumptions", "notice", "judge", "revisit"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -108,6 +109,7 @@ export interface ReviewIntent {
 }
 
 export interface RequestBody {
+  artifact?: ReviewArtifact;
   /** Optional author-supplied label used by other cards in a review draft. */
   id?: string;
   kind: Kind;
