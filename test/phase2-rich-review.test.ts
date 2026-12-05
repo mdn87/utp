@@ -449,7 +449,7 @@ test("pre-selecting dialogs refuse recommended approvals, recommended narrowings
       const projected = projectReviewToDialog(review, caps);
       assert.equal(projected.eligible, false, `must refuse pre-selecting dialog for recommended ${recOption}`);
       assert.ok(projected.reasons.some((r) => r.code === "preselects_recommendation"));
-      assert.equal(projected.fallback, "terminal");
+      assert.equal(projected.fallback, "review-page");
       // Fallback Markdown keeps every option and the original recommendation unchanged.
       assert.equal(projected.fallback_markdown, reviewMarkdown(review));
       assert.match(projected.fallback_markdown, new RegExp(`Recommended: \\*\\*${recOption}\\*\\*`));

@@ -105,6 +105,24 @@ const approve = (over: Partial<RequestBody> = {}): RequestBody => ({
 
 const H1 = { "exports/list.txt": "sha-1" };
 
+test("automatic routing compares different grants and keeps a single permission compact", () => {
+  const body = approve();
+  const first = body.options![0]!;
+  const narrow = { ...first, id: "narrow", narrower_than: "yes", label: "Remove one export",
+    consequence: "The other exports remain.", authorization: { ...first.authorization!, scope: "one file" } };
+  const compared = approve({ options: [first, narrow, body.options![1]!] });
+  for (const [card, view, route] of [
+    [compared, "auto", "review-page"], [compared, "plain", "conversation"], [body, "auto", "conversation"],
+    [approve({ options: [first, { ...first, id: "later", label: "During the next run" }] }), "auto", "conversation"],
+  ] as const) {
+    const h = new Harness();
+    try {
+      h.ok("ask", { body: card, basis: H1 });
+      assert.equal(h.ok("flush", { view }).route, route);
+    } finally { h.store.close(); }
+  }
+});
+
 test("overlapping conversations bind an explicit reply and reject a superseded revision", () => {
   const h = new Harness();
   const turns: ChatTurn[] = [];

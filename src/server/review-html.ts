@@ -10,13 +10,13 @@ import type { BrowserBatchReceipt, RecordedBrowserAnswer } from "../core/engine.
 import type { RevisionDiff } from "../core/diff.js";
 import { itemPrompts } from "../core/items.js";
 import { waiverNotes } from "../core/quality.js";
-import { CLARITY_FEEDBACK, SURENESS, type Actor, type AnswerRecord, type RequestBody } from "../core/types.js";
+import { CLARITY_FEEDBACK, SURENESS, type Actor, type AnswerRecord, type OptionSpec, type RequestBody } from "../core/types.js";
 import { reviewStyle, themeColor } from "./review-style.js";
 import { comparisonEvidenceHtml, goalEvidenceHtml, hasPairedVideos } from "./evidence-html.js";
 import { acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
 import { escapeText } from "./html-text.js";
 import { artifactHtml, artifactScript } from "./artifact-html.js";
-import { openArtifact } from "../core/review-artifact.js";
+import { comparePermissions, openArtifact } from "../core/review-artifact.js";
 export { escapeText } from "./html-text.js";
 
 const playComparisons = `document.addEventListener("click", (event) => {
@@ -47,6 +47,17 @@ export const cardHasAuthorization = (body: RequestBody): boolean =>
 
 function notice(text: string): string {
   return `<p class="preserve">${escapeText(text)}</p>`;
+}
+
+function permissionDetails(option: OptionSpec): string {
+  const grant = option.authorization;
+  const fields = [
+    ["Outcome", option.consequence], ["Action", grant?.action ?? "No new permission"],
+    ["Target", grant?.target], ["Scope", grant?.scope], ["Expected result", grant?.expected_effect],
+    ["Agent does next", option.agent_next],
+  ] as const;
+  return fields.map(([label, value]) => value
+    ? `<span class="permission-detail"><b>${label}</b>${escapeText(value)}</span>` : "").join("");
 }
 
 function contextHtml(review: ReviewView): string {
@@ -368,6 +379,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
         parts.push("</fieldset>");
       }
       if (b.options?.length) {
+        const comparing = comparePermissions(b, review.view);
         const optionRows = b.options.map((option) => {
           const authority = option.authorization;
           const scope = authority ? `<span class="muted">${escapeText(
@@ -376,12 +388,17 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
           const next = option.agent_next ? `<span class="agent-next"><strong>Agent does next:</strong> ${escapeText(option.agent_next)}</span>` : "";
           const recTag = b.recommendation?.option === option.id ? ' <span class="badge badge-rec">Recommended</span>' : "";
           const defTag = b.default?.option === option.id ? ' <span class="badge badge-default">Default if unanswered</span>' : "";
-          return `<label class="option"><input type="radio" name="choice-${index}" value="${escapeText(option.id)}"${checked(`choice-${index}`, option.id)}><span><strong>${escapeText(option.label)}</strong> <small class="muted">(${escapeText(option.id)})</small>${recTag}${defTag}<br>${escapeText(option.consequence)}${scope ? "<br>" + scope : ""}${next ? "<br>" + next : ""}</span></label>`;
+          const details = comparing ? permissionDetails(option) : `<br>${escapeText(option.consequence)}${scope ? "<br>" + scope : ""}${next ? "<br>" + next : ""}`;
+          return `<label class="option"><input type="radio" name="choice-${index}" value="${escapeText(option.id)}"${checked(`choice-${index}`, option.id)}><span><strong>${escapeText(option.label)}</strong> <small class="muted">(${escapeText(option.id)})</small>${recTag}${defTag}${details}</span></label>`;
         });
         if (!hasAuth && !isSealedBallot(b)) {
           optionRows.push(`<label class="option"><input type="radio" name="choice-${index}" value="__custom__"${checked(`choice-${index}`, "__custom__")}><span><strong>Your own answer</strong><br>Use the text box below instead of a listed option.</span></label>`);
         }
-        parts.push('<fieldset><legend>Choose an option</legend>', ...optionRows, "</fieldset>");
+        if (comparing) {
+          parts.push('<fieldset><legend>Compare permissions and choose</legend><div class="permission-options">', ...optionRows, "</div></fieldset>");
+        } else {
+          parts.push('<fieldset><legend>Choose an option</legend>', ...optionRows, "</fieldset>");
+        }
       }
     }
     if (b.recommendation) {
