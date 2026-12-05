@@ -128,6 +128,42 @@ test("review views only enhance queued human decisions and preserve their saved 
     const simpleHtml = await (await fetch(manualPage.url)).text();
     assert.match(simpleHtml, /<details class="review-artifact">/);
     assert.doesNotMatch(simpleHtml, /<iframe[^>]* src=/);
+
+    assert.equal((await utp(["new", "approve", "--file", "approval.json"], o)).code, 0);
+    const approval = JSON.parse(readFileSync(path.join(o.cwd, "approval.json"), "utf8"));
+    approval.question = "Which files should the archive retain?";
+    approval.options[0].authorization.scope = "Documents and enrollment records";
+    approval.options[1].authorization.scope = "Documents only";
+    approval.options[0].consequence = "Registered devices can reconnect after a restore.";
+    approval.options[1].consequence = "Device owners must enroll again after a restore.";
+    const stageApproval = async (view: string, body = approval) => {
+      writeFileSync(path.join(o.cwd, "approval-batch.json"), JSON.stringify({ review: {
+        intent: { asked: body.question, doing: "Set the archive scope.", scope_delta: "none" }, requests: [body],
+      } }));
+      return run(["stage", "approval-batch.json", "--flush", "--view", view]);
+    };
+    const automatic = await stageApproval("auto");
+    const approvalPage = await fetch(automatic.url);
+    const approvalHtml = await approvalPage.text();
+    assert.match(approvalHtml, /<legend>Compare permissions and choose<\/legend>/);
+    assert.match(approvalHtml, /Documents and enrollment records/);
+    assert.match(approvalHtml, /Device owners must enroll again/);
+    assert.equal((approvalHtml.match(/type="radio" name="choice-0"/g) ?? []).length, approval.options.length);
+    assert.doesNotMatch(approvalHtml, /name="choice-0"[^>]* checked/);
+    const projection = await run(["dialog", automatic.review_id, "--platform", "codex"]);
+    assert.equal(projection.eligible, false);
+    assert.equal(projection.fallback, "review-page");
+    const pending = await run(["resume", automatic.review_id]);
+    assert.ok(!pending.cards[0].answer);
+
+    const plainApproval = await stageApproval("plain");
+    const plainPage = await run(["page", plainApproval.review_id]);
+    assert.doesNotMatch(await (await fetch(plainPage.url)).text(), /Compare permissions and choose/);
+    const binary = { ...approval, narrowing_reason: "The archive contains a single export.",
+      options: [approval.options[0], approval.options[2]], question: "Archive this export?" };
+    const simpleApproval = await stageApproval("auto", binary);
+    const binaryPage = await run(["page", simpleApproval.review_id]);
+    assert.doesNotMatch(await (await fetch(binaryPage.url)).text(), /Compare permissions and choose/);
   } finally { await svc.close(); }
 });
 

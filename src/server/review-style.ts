@@ -184,6 +184,10 @@ label { display: block; }
 .option:has(:checked) { border-color: var(--cyan); background: var(--cyan-tint); }
 .option input { flex: none; width: 1.125rem; height: 1.125rem; margin: .2rem 0 0; accent-color: var(--cyan); }
 .option span { min-width: 0; }
+.permission-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
+.permission-options .option { margin: 0; }
+.permission-detail { display: block; margin-top: .65rem; white-space: pre-wrap; }
+.permission-detail b { display: block; font-size: .82rem; color: var(--soft); }
 textarea, select, input[type="text"] {
   display: block;
   width: 100%;

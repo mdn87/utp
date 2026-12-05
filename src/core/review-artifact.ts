@@ -46,3 +46,12 @@ export function validArtifact(value: unknown): value is ReviewArtifact {
 export function openArtifact(body: RequestBody, view: ViewMode = "auto"): boolean {
   return !!body.artifact && view !== "plain" && (view === "rich" || (body.level >= 2 && body.kind !== "notice" && body.artifact.use === "decide"));
 }
+
+/** Two different grants need a side-by-side choice even when the author supplied no decision artifact. */
+export function comparePermissions(body: RequestBody, view: ViewMode = "auto"): boolean {
+  if (view === "plain" || body.level !== 3 || (body.kind !== "approve" && body.kind !== "choose")
+      || body.sealed_ballot || openArtifact(body, view)) return false;
+  const grants = (body.options ?? []).flatMap(option => option.authorization ? [option.authorization] : []);
+  const first = grants[0];
+  return !!first && grants.some(grant => grant.action !== first.action || grant.target !== first.target || grant.scope !== first.scope);
+}

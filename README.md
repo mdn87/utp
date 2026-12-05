@@ -63,7 +63,7 @@ For an actual decision, the agent can attach one self-contained HTML file with `
 }
 ```
 
-The default `auto` opens the artifact when the author marks it as needed for the decision. Background references open on demand. Choose `utp flush --view plain` for a compact handoff or `--view rich` to open an attached reference. Set `UTP_REVIEW_VIEW` to choose the default for a session. Ordinary coding decisions keep their usual route. An editor can offer a draft change for the reviewer to include in a saved note. [Authoring and export guide](adapters/utp-workflow.md#2-independent-work-batching-and-upfront-channel-routing)
+The default `auto` opens an artifact marked as needed for the decision. For a level-three choice or approval with two different permissions, UTP can build the comparison from the options themselves. The review page shows what each option does and authorizes, even when the author supplies no HTML. Background references open on demand. Choose `utp flush --view plain` for a compact handoff or `--view rich` to open an attached reference. Set `UTP_REVIEW_VIEW` to choose the default for a session. An editor can offer a draft change for the reviewer to include in a saved note. [Authoring and export guide](adapters/utp-workflow.md#2-independent-work-batching-and-upfront-channel-routing)
 
 ### Dated sources and protected files
 

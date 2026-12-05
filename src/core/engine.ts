@@ -14,7 +14,7 @@ import { answerValue, reviewMarkdown, type ReviewView } from "../cli/render.js";
 import { followUpCard, matchesHistory, previousDecision, type FollowUpSource, type HistoryCard, type HistoryReview } from "./review-history.js";
 import { pinRevisitTarget, isRevisitOutcome, revisitText, type EarlierDecision, type RevisitRecord } from "./revisit.js";
 import { hasAttachment, needsEvidencePage } from "./attachment.js";
-import { isViewMode, openArtifact, type ViewMode } from "./review-artifact.js";
+import { comparePermissions, isViewMode, openArtifact, type ViewMode } from "./review-artifact.js";
 import { BALLOT_OPTIONS, isSealedBallot, normalizeBlind, publicJudgment, revealJudgment } from "./blind.js";
 import { interpretChat, laterCorrection, withinListedScope, type ChatTurn } from "./conversation.js";
 import { checkRequest, intentFailure, reviewRequestsHash, validReviewIntent, validTaskTitle } from "./check.js";
@@ -971,7 +971,7 @@ export class Engine {
     const digest = questions === 0 && delivery.digest === true;
     const needsPage = items.some(k => {
       const body = this.revs.get(k)!.body;
-      return body.sealed_ballot || needsEvidencePage(body) || (body.kind !== "notice" && openArtifact(body, view));
+      return body.sealed_ballot || needsEvidencePage(body) || comparePermissions(body, view) || (body.kind !== "notice" && openArtifact(body, view));
     });
     const route = digest ? "morning-report" : (questions >= 3 || needsPage) ? "review-page" : "conversation";
     const defaults = digest ? [] : [...this.revs.values()].flatMap((rev): DefaultNotice[] => {
