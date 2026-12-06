@@ -67,6 +67,8 @@ The default `auto` opens an artifact marked as needed for the decision. For a le
 
 ### Dated sources and protected files
 
+On the review page, **Done as expected** records that the reviewer saw the result shown for a handoff step. **Blocked** asks what happened. For an ordinary choice, text in **Your reply** adds a note to the selected option or stands alone as a written answer.
+
 Put the observed result, coverage, and a dated source beside each `accept`
 goal. The browser shows the first source and lets the reader expand the rest.
 A full-revision GitHub file permalink opens in a separate tab using the

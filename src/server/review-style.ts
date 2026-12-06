@@ -201,6 +201,9 @@ textarea, select, input[type="text"] {
   font: inherit;
 }
 textarea { resize: vertical; }
+@supports selector(:has(input:checked)) {
+  .handoff-step:not(:has(input[value="done"]:checked, input[value="blocked"]:checked, input[value="skipped"]:checked)) .step-observation { display: none; }
+}
 .ratings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .875rem; margin: 1rem 0; }
 .ratings label { min-width: 0; }
 details { border-top: 1px solid var(--line); }

@@ -539,6 +539,74 @@ test("Idea 1: shared brief satisfies batch lint, options render agent_next, one-
   }
 });
 
+test("a manual check and a choice can be answered without retyping or moving observations", async (t) => {
+  const data = mkdtempSync(path.join(tmpdir(), "utp-review-input-"));
+  const svc = await startServer({ dataDir: data, port: 0 });
+  t.after(() => svc.close());
+  const cfg = { server: svc.url, token: createToken(data, "sample") };
+  const project = ((await call("project.create", { name: "Print desk" }, { config: cfg })).project as ProjectInfo).id;
+  const run = (op: string, args: Record<string, unknown> = {}) => call(op, args, { config: cfg, project });
+  const steps = ["sheet", "stamp"].map(id => ({ id, actor: "reader", machine: "print desk", shell: "printer",
+    command: "Check the " + id, expected_result: "The " + id + " is visible.", tested: true,
+    why_person: "Only the reader can see the printed copy." }));
+  const task = await run("ask", { body: { kind: "handoff", question: "Did the print checks work?",
+    why_now: "The next print run depends on the result.", steps, level: 2,
+    level_reason: "The print can be repeated.", stakes: { reversibility: "easy" } } });
+  const choice = await run("ask", { body: chooseCard("Which paper should we use?") });
+  const other = await run("ask", { body: chooseCard("Which layout should we use?") });
+  const permission = await run("ask", { body: approveCard("Allow sending the print job?") });
+  const batch = await run("flush", { intent: { asked: "Check a print.", doing: "Preparing the next run.", scope_delta: "none" } });
+  const page = await openReviewPage(String((await run("review-page.prepare", { review: batch.review_id })).url));
+  assert.match(page.html, /Done as expected/);
+  assert.match(page.html, /name="reply-1"/);
+  assert.doesNotMatch(page.html, /name="(?:custom|note)-1"/);
+  const filled = { "item-0-0": "done_expected", "item-0-1": "blocked", "choice-1": "b",
+    "reply-1": "For the first run.", "reply-2": "  Use a folded sheet.  ", "choice-3": "yes",
+    "custom-3": "Only the first job." };
+  const missing = await page.post(filled);
+  assert.equal(missing.status, 400);
+  const retry = await missing.text();
+  assert.match(retry, /what blocked step 2/i);
+  assert.match(retry, /aria-invalid="true"[^>]*autofocus/);
+  assert.match(retry, /For the first run\./);
+  assert.equal((await run("wait", { id: task.id })).code, EXIT.WAITING);
+  const saved = await page.post({ ...filled, "detail-0-1": "The tray was empty." });
+  assert.equal(saved.status, 200);
+  const receipt = await saved.text();
+  assert.match(receipt, /available to the requesting agent/i);
+  assert.doesNotMatch(receipt, /tell it to resume/);
+  const answer = async (id: unknown) => (await run("wait", { id })).answer as {
+    value?: string; note?: string; custom?: string; items?: object; details?: object };
+  assert.deepEqual((await answer(task.id)).items, { sheet: "done", stamp: "blocked" });
+  assert.deepEqual((await answer(task.id)).details,
+    { sheet: "I saw the expected result.", stamp: "The tray was empty." });
+  assert.equal((await answer(choice.id)).value, "b");
+  assert.equal((await answer(choice.id)).note, "For the first run.");
+  assert.equal((await answer(other.id)).custom, "  Use a folded sheet.  ");
+  assert.equal((await run("wait", { id: permission.id })).code, EXIT.NEEDS_CLARIFICATION);
+
+  const origin = "https://reviews.example.test";
+  const pages = new ReviewPages(new URL(origin), svc.service, Date.now, true);
+  const edit = await renderInbox(svc.service, pages, `/edit/${project}/${batch.review_id}`, "POST", { origin });
+  const editPath = edit.headers.location!;
+  const get = await renderInbox(svc.service, pages, editPath);
+  assert.match(get.html, /name="item-0-0" value="done_expected" checked/);
+  assert.match(get.html, /name="reply-1"[^>]*>For the first run\./);
+  const presentation = /name="presentation" value="([^"]+)"/.exec(get.html)![1]!;
+  const headers = { origin, cookie: get.headers["set-cookie"]!.split(";")[0]!, "content-type": "application/x-www-form-urlencoded" };
+  const editTask = (fields: Record<string, string>) => renderInbox(svc.service, pages, editPath, "POST", headers,
+    undefined, new URLSearchParams({ presentation, "edit-save": `${task.id}@1`, ...fields }).toString());
+  const unfinished = await editTask({ "item-0-0": "blocked", "item-0-1": "done", "detail-0-1": "The seal was faint." });
+  assert.equal(unfinished.status, 400);
+  assert.match(unfinished.html, /what blocked step 1/i);
+  assert.match(unfinished.html, /The seal was faint\.<\/textarea>/);
+  assert.deepEqual((await answer(task.id)).items, { sheet: "done", stamp: "blocked" });
+  const written = await editTask({ "item-0-0": "blocked", "choice-0": "__custom__", "reply-0": "Use the printout from yesterday." });
+  assert.equal(written.status, 200);
+  assert.equal((await answer(task.id)).custom, "Use the printout from yesterday.");
+  assert.equal((await answer(choice.id)).note, "For the first run.");
+});
+
 test("Idea 2: partial save, radio-overwrite guard, strict-clarify on approvals, skip_if, and pre-save preview", async () => {
   const data = mkdtempSync(path.join(tmpdir(), "utp-wf2-data-"));
   const svc = await startServer({ dataDir: data, port: 0 });
@@ -565,7 +633,7 @@ test("Idea 2: partial save, radio-overwrite guard, strict-clarify on approvals, 
     // Conflict guard: selecting both a radio option and typing custom text on a non-authorized card returns 400.
     const conflict = await page.post({ "choice-0": "b", "custom-0": "Actually do something else" });
     assert.equal(conflict.status, 400);
-    assert.match(await conflict.text(), /optional note box/);
+    assert.match(await conflict.text(), /separate written answer from an earlier form/);
 
     // Combined plan preview (preview=1) shows skip_if auto-skip, strict-clarify warning, hide, and left-open without saving.
     const previewRes = await page.post({

@@ -25,20 +25,21 @@ const script = `(() => {
   if (!form) return;
   const key = prefix + form.dataset.draftScope;
   const expires = Number(form.dataset.draftExpires);
-  const controls = Array.from(form.querySelectorAll('[data-draft-card] input[type=radio], [data-draft-card] textarea'))
-    .filter(field => /^(item-\\d+-\\d+|note-\\d+|custom-\\d+|feedback-\\d+|sureness-\\d+|action-\\d+)$/.test(field.name));
+  const controls = Array.from(form.querySelectorAll('[data-draft-card] input, [data-draft-card] textarea'))
+    .filter(field => /^(item-\\d+-\\d+|reply-\\d+|choice-\\d+|feedback-\\d+|sureness-\\d+|action-\\d+)$/.test(field.name));
   const label = form.querySelector('[data-draft-status]');
   const reset = form.querySelector('[data-discard-draft]');
   const identity = field => field.closest('[data-draft-card]').dataset.draftCard + '/' + field.name;
   const values = () => {
     const fields = {};
     for (const field of controls) {
-      if ((field.type !== 'radio' || field.checked) && field.value) fields[identity(field)] = field.value;
+      if ((field.tagName === 'TEXTAREA' || field.checked) && field.value) fields[identity(field)] = field.value;
     }
     return fields;
   };
   const posted = form.hasAttribute('data-server-values') ? values() : null;
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const same = (a, b) => a === b || (a && b && Object.keys(a).length === Object.keys(b).length
+    && Object.keys(a).every(k => a[k] === b[k]));
   const preview = document.querySelector('.combined-summary');
   const save = form.querySelector('.form-actions button[type=submit]:last-child');
   const update = () => {
@@ -56,12 +57,27 @@ const script = `(() => {
     } catch { label.hidden = reset.hidden = true; }
   };
   const prior = read(key);
+  // Keep text from in-progress drafts created before the reply fields were combined.
+  for (const snapshot of [prior?.fields, prior?.posted]) {
+    if (!snapshot) continue;
+    for (const field of controls.filter(f => f.name.startsWith('reply-'))) {
+      const id = identity(field);
+      const custom = id.replace('/reply-', '/custom-');
+      const note = id.replace('/reply-', '/note-');
+      const previous = [snapshot[custom], snapshot[note]].filter(Boolean);
+      if (!(id in snapshot) && previous.length) snapshot[id] = previous.join('\\n\\n');
+      delete snapshot[custom];
+      delete snapshot[note];
+    }
+  }
   // A repeated POST can render an older preview. A different submitted snapshot remains authoritative.
   if (prior?.fields && prior.expires === expires && (!posted || same(posted, prior.posted))) {
     for (const field of controls) {
       const value = prior.fields[identity(field)];
-      if (field.type === 'radio') field.checked = field.value === value;
+      if (field.tagName !== 'TEXTAREA') field.checked = field.value === value;
       else field.value = typeof value === 'string' ? value : '';
+      const extras = field.closest('[data-review-extras]');
+      if (extras && field.checked && value) extras.open = true;
     }
   }
   update();
@@ -69,7 +85,7 @@ const script = `(() => {
   form.addEventListener('change', update);
   reset.addEventListener('click', () => {
     for (const field of controls) {
-      if (field.type === 'radio') field.checked = false;
+      if (field.tagName !== 'TEXTAREA') field.checked = false;
       else field.value = '';
     }
     update();

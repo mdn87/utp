@@ -2,9 +2,9 @@ import { isSealedBallot } from "../core/blind.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ReviewView } from "../cli/render.js";
 import { ballotContent, Engine, type BrowserAnswer } from "../core/engine.js";
-import { itemPrompts } from "../core/items.js";
+import { readCardReply } from "./review-input.js";
 import { EXIT, type Actor, type ClarificationRequest, type Disposition, type OpResult } from "../core/types.js";
-import { cardHasAuthorization, comparisonScriptHash, editReviewHtml, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
+import { comparisonScriptHash, editReviewHtml, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
 import { linkKey, ReviewLinks, token } from "./review-links.js";
 import { acceptanceDraftHash, acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
 import { sendArtifact, sendCardAttachment, sendGoalAttachment } from "./attachments.js";
@@ -46,6 +46,7 @@ interface ParsedBatch {
   leftOpen: string[];
   previewLines: string[];
   error?: string;
+  invalidField?: string;
 }
 
 function parseBatchForm(view: ReviewView, form: URLSearchParams, nowMs: number): ParsedBatch {
@@ -102,82 +103,33 @@ function parseBatchForm(view: ReviewView, form: URLSearchParams, nowMs: number):
       continue;
     }
 
-    const custom = form.get(`custom-${index}`);
-    const hasCustom = !!custom?.trim();
-    const hasAuth = cardHasAuthorization(card.body);
-    const choice = form.get(`choice-${index}`)?.trim() ?? "";
-    const note = hasAuth ? undefined : (form.get(`note-${index}`)?.trim() || undefined);
-    const prompts = itemPrompts(card.body);
-
-    if (hasAuth && hasCustom) {
-      answers.push({ ...ref, clarify_note: custom!.trim() });
-      previewLines.push(`Approval withheld pending clarification: ${card.body.question} ("${custom!.trim()}")`);
+    const { answer, issue } = readCardReply(card.body, index, form);
+    if (issue) return { answers: [], leftOpen: [], previewLines: [], error: issue.message, invalidField: issue.field };
+    if (!answer) {
+      pendingCards.push({ index, card });
       continue;
     }
-
-    if (prompts.length) {
-      const chosenItems = prompts.map(({ id }, n) => [id, form.get(`item-${index}-${n}`) ?? ""] as const);
-      const anySelected = chosenItems.some(([, v]) => v.trim() !== "");
-      if (!anySelected && !hasCustom) {
-        pendingCards.push({ index, card });
-        continue;
-      }
-      if (hasCustom && !anySelected) {
-        answers.push({ ...ref, custom: custom! });
-        previewLines.push(`Custom reply on "${card.body.question}": "${custom!.trim()}"`);
-        continue;
-      }
-      if (hasCustom && anySelected) {
-        return { answers: [], leftOpen: [], previewLines: [],
-          error: `Card ${index + 1} has both item selections and "Your own answer". Clear one before saving.` };
-      }
-      const items = Object.fromEntries(chosenItems);
-      const details = Object.fromEntries(prompts.flatMap(({ id }, n) => {
-        const text = form.get(`detail-${index}-${n}`);
-        return text?.trim() ? [[id, text]] : [];
-      }));
-      answers.push({ ...ref, items, details, ...(note ? { note } : {}) });
-      previewLines.push(`Saved items for "${card.body.question}": ${Object.entries(items).map(([k, v]) => `${k}=${v}`).join(", ")}`);
-      continue;
-    }
-
-    if (choice === "__custom__") {
-      if (!hasCustom) {
-        return { answers: [], leftOpen: [], previewLines: [],
-          error: `Card ${index + 1} selected "Your own answer" with no text. Enter your answer or pick a listed option.` };
-      }
-      answers.push({ ...ref, custom: custom! });
-      previewLines.push(`Your own answer for "${card.body.question}": "${custom!.trim()}"`);
-      continue;
-    }
-
-    if (choice && hasCustom) {
-      return { answers: [], leftOpen: [], previewLines: [],
-        error: `Card ${index + 1} has both a selected option and "Your own answer". Clear one or move your comment to the optional note box.` };
-    }
-
-    if (hasCustom) {
-      answers.push({ ...ref, custom: custom! });
-      previewLines.push(`Your own answer for "${card.body.question}": "${custom!.trim()}"`);
-      continue;
-    }
-
-    if (choice) {
-      answers.push({ ...ref, value: choice, ...(note ? { note } : {}) });
+    answers.push({ ...ref, ...answer });
+    if (answer.clarify_note) {
+      previewLines.push(`Approval withheld pending clarification: ${card.body.question} ("${answer.clarify_note}")`);
+    } else if (answer.custom) {
+      previewLines.push(`Your own answer for "${card.body.question}": "${answer.custom}"`);
+    } else if (answer.items) {
+      const results = Object.entries(answer.items).map(([id, value]) => `${id}=${value}`).join(", ");
+      previewLines.push(`Saved items for "${card.body.question}": ${results}`);
+    } else if (answer.value) {
+      const choice = answer.value;
       chosenByRef.set(card.id, choice);
       chosenByRef.set(`${card.id}@${card.revision}`, choice);
       if (card.body.id) chosenByRef.set(card.body.id, choice);
-      const opt = card.body.options?.find((o) => o.id === choice);
+      const opt = card.body.options?.find(o => o.id === choice);
       if (opt?.authorization) {
         const a = opt.authorization;
         previewLines.push(`Authorizes ${a.action} on ${a.target} (scope: ${a.scope}) — ${card.body.question}`);
       } else {
         previewLines.push(`Sets "${opt?.label ?? choice}" (${choice}) — ${card.body.question}`);
       }
-      continue;
     }
-
-    pendingCards.push({ index, card });
   }
 
   for (const { card } of pendingCards) {
@@ -327,53 +279,16 @@ export class ReviewPages {
         const idx = pinnedItems.findIndex((c) => `${c.id}@${c.revision}` === saveRef);
         const card = idx >= 0 ? pinnedItems[idx] : undefined;
         if (!card) return denied();
-        const hasAuth = cardHasAuthorization(card.body);
-        const custom = form.get(`custom-${idx}`);
-        const hasCustom = !!custom?.trim();
-        const choice = form.get(`choice-${idx}`)?.trim() ?? "";
-        const note = hasAuth ? undefined : (form.get(`note-${idx}`)?.trim() || undefined);
-        const prompts = itemPrompts(card.body);
-        let editInput: Parameters<Engine["editBrowserAnswer"]>[1];
-        if (hasAuth && hasCustom) {
-          editInput = { clarify_note: custom!.trim() };
-        } else if (prompts.length) {
-          const chosenItems = prompts.map(({ id: itemId }, n) => [itemId, form.get(`item-${idx}-${n}`) ?? ""] as const);
-          const anySelected = chosenItems.some(([, v]) => v.trim() !== "");
-          if (hasCustom && anySelected) {
-            return sendHtml(response, 400, editReviewHtml(editView, entry.browser.form, this.inboxLink(),
-              'Choose either item answers or "Your own answer", not both.'));
-          }
-          if (hasCustom) editInput = { custom: custom! };
-          else {
-            const itemsMap = Object.fromEntries(chosenItems);
-            const details = Object.fromEntries(prompts.flatMap(({ id: itemId }, n) => {
-              const text = form.get(`detail-${idx}-${n}`);
-              return text?.trim() ? [[itemId, text]] : [];
-            }));
-            editInput = { items: itemsMap, details, ...(note ? { note } : {}) };
-          }
-        } else if (choice === "__custom__") {
-          if (!hasCustom) {
-            return sendHtml(response, 400, editReviewHtml(editView, entry.browser.form, this.inboxLink(),
-              'Enter your own answer or pick a listed option before saving.'));
-          }
-          editInput = { custom: custom! };
-        } else if (choice && hasCustom) {
+        const { answer: editInput, issue } = readCardReply(card.body, idx, form);
+        if (!editInput) {
           return sendHtml(response, 400, editReviewHtml(editView, entry.browser.form, this.inboxLink(),
-            'Choose either a listed option or "Your own answer", or move your comment to the optional note box.'));
-        } else if (hasCustom) {
-          editInput = { custom: custom! };
-        } else if (choice) {
-          editInput = { value: choice, ...(note ? { note } : {}) };
-        } else {
-          return sendHtml(response, 400, editReviewHtml(editView, entry.browser.form, this.inboxLink(),
-            "Choose an option, enter an answer, or withdraw before saving."));
+            issue?.message ?? "Choose an option or enter a reply before saving.", undefined, form, issue?.field));
         }
         const r = engine.editBrowserAnswer(`${card.id}@${card.revision}`, editInput, entry.actor);
         const refreshed = refreshPinned();
         if (r.code !== EXIT.OK) {
           return sendHtml(response, r.code === EXIT.NOT_ALLOWED ? 409 : 400,
-            editReviewHtml(refreshed, entry.browser.form, this.inboxLink(), r.message ?? "Could not update answer."));
+            editReviewHtml(refreshed, entry.browser.form, this.inboxLink(), r.message ?? "Could not update answer.", undefined, form));
         }
         const msg = editInput.clarify_note
           ? `Held "${card.body.question}" for clarification and revoked any unused grant.`
@@ -487,7 +402,7 @@ export class ReviewPages {
     }
     const parsed = parseBatchForm(view, form, this.now());
     if (parsed.error) {
-      return sendHtml(response, 400, reviewHtml(view, entry.browser.form, parsed.error, form), undefined, allowVideo);
+      return sendHtml(response, 400, reviewHtml(view, entry.browser.form, parsed.error, form, { invalidField: parsed.invalidField }), undefined, allowVideo);
     }
     if (form.get("preview") === "1") {
       return sendHtml(response, 200, reviewHtml(view, entry.browser.form, undefined, form, { previewLines: parsed.previewLines }), undefined, allowVideo);
