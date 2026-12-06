@@ -561,7 +561,7 @@ test("a manual check and a choice can be answered without retyping or moving obs
   assert.match(page.html, /name="reply-1"/);
   assert.doesNotMatch(page.html, /name="(?:custom|note)-1"/);
   const filled = { "item-0-0": "done_expected", "item-0-1": "blocked", "choice-1": "b",
-    "reply-1": "For the first run.", "reply-2": "Use a folded sheet.", "choice-3": "yes",
+    "reply-1": "For the first run.", "reply-2": "  Use a folded sheet.  ", "choice-3": "yes",
     "custom-3": "Only the first job." };
   const missing = await page.post(filled);
   assert.equal(missing.status, 400);
@@ -582,7 +582,7 @@ test("a manual check and a choice can be answered without retyping or moving obs
     { sheet: "I saw the expected result.", stamp: "The tray was empty." });
   assert.equal((await answer(choice.id)).value, "b");
   assert.equal((await answer(choice.id)).note, "For the first run.");
-  assert.equal((await answer(other.id)).custom, "Use a folded sheet.");
+  assert.equal((await answer(other.id)).custom, "  Use a folded sheet.  ");
   assert.equal((await run("wait", { id: permission.id })).code, EXIT.NEEDS_CLARIFICATION);
 
   const origin = "https://reviews.example.test";

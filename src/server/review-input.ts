@@ -12,13 +12,19 @@ export interface FieldIssue { field: string; message: string }
 type Reply = Pick<BrowserAnswer, "value" | "note" | "custom" | "items" | "details" | "clarify_note">;
 type Result = { answer?: Reply; issue?: FieldIssue };
 
+function enteredText(form: URLSearchParams, name: string): string | undefined {
+  const value = form.get(name);
+  return value?.trim() ? value : undefined;
+}
+
 // Older open tabs can still submit separate custom-answer and note fields.
 export function readCardReply(body: RequestBody, index: number, form: URLSearchParams): Result {
-  const text = form.get(`reply-${index}`)?.trim();
-  const custom = form.get(`custom-${index}`)?.trim();
+  const text = enteredText(form, `reply-${index}`);
+  const custom = enteredText(form, `custom-${index}`);
   const choice = form.get(`choice-${index}`)?.trim();
   const authorized = cardHasAuthorization(body);
-  if (authorized && (custom || text)) return { answer: { clarify_note: custom || text } };
+  const clarification = authorized && (custom || text);
+  if (clarification) return { answer: { clarify_note: clarification.trim() } };
   const note = authorized ? undefined : text || form.get(`note-${index}`)?.trim();
   const replyIssue = (message: string): Result => ({ issue: { field: `reply-${index}`, message } });
   if (!authorized && choice === "__custom__") {
@@ -43,7 +49,7 @@ export function readCardReply(body: RequestBody, index: number, form: URLSearchP
     const field = `item-${index}-${n}`;
     const selected = form.get(field);
     const detailField = `detail-${index}-${n}`;
-    const detail = form.get(detailField)?.trim();
+    const detail = enteredText(form, detailField);
     if (body.kind === "handoff" && selected === EXPECTED_CHOICE) {
       items[prompt.id] = "done";
       details[prompt.id] = EXPECTED_OBSERVATION;

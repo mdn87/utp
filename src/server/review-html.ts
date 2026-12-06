@@ -131,7 +131,7 @@ function itemControls(body: RequestBody, index: number, form?: URLSearchParams, 
       : prompt.choices.map(value => [value, value.replaceAll("_", " ")]);
     const choices = options.map(([value, label], i) =>
       `<label class="option"><input type="radio" name="${name}" value="${escapeText(value)}"${selected === value ? " checked" : ""}${i === 0 ? fieldError(name, invalidField) : ""}><span>${escapeText(label)}</span></label>`);
-    const title = handoff ? `Step ${n + 1}` : `${prompt.id} · ${prompt.label}`;
+    const title = handoff ? `Step ${n + 1} · ${prompt.id}` : `${prompt.id} · ${prompt.label}`;
     const detailLabel = handoff ? "What happened? Required for a blocker or your own observation." : "Replacement text (required for Change)";
     return `<fieldset class="item-card${handoff ? " handoff-step" : ""}"><legend>${escapeText(title)}</legend>
       ${itemDetailHtml(body, prompt.id, evidencePath ? `${evidencePath}/${n}` : undefined)}<div class="item-choices">${choices.join("")}</div>
