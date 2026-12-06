@@ -65,7 +65,7 @@ const controls = `for (const panel of document.querySelectorAll('details.review-
   });
   const proposed = panel.querySelector('[data-export-preview]');
   const add = panel.querySelector('[data-add-export]');
-  const note = panel.closest('article')?.querySelector('textarea[name^="note-"]');
+  const note = panel.closest('article')?.querySelector('textarea[name^="reply-"]');
   if (!proposed || !add || !note) continue;
   const clear = () => { proposed.textContent = ''; proposed.parentElement.hidden = true; };
   panel.querySelector('[data-discard-export]').addEventListener('click', clear);

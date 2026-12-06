@@ -9,6 +9,7 @@ import type { BlindReveal } from "../core/blind.js";
 import type { BrowserBatchReceipt, RecordedBrowserAnswer } from "../core/engine.js";
 import type { RevisionDiff } from "../core/diff.js";
 import { itemPrompts } from "../core/items.js";
+import { cardHasAuthorization, EXPECTED_CHOICE, EXPECTED_OBSERVATION } from "./review-input.js";
 import { waiverNotes } from "../core/quality.js";
 import { CLARITY_FEEDBACK, SURENESS, type Actor, type AnswerRecord, type OptionSpec, type RequestBody } from "../core/types.js";
 import { reviewStyle, themeColor } from "./review-style.js";
@@ -18,6 +19,7 @@ import { escapeText } from "./html-text.js";
 import { artifactHtml, artifactScript } from "./artifact-html.js";
 import { comparePermissions, openArtifact } from "../core/review-artifact.js";
 export { escapeText } from "./html-text.js";
+export { cardHasAuthorization } from "./review-input.js";
 
 const playComparisons = `document.addEventListener("click", (event) => {
   const pair = event.target instanceof Element && event.target.closest("[data-play-comparison]")?.closest("article");
@@ -41,9 +43,6 @@ const KIND_LABELS: Record<string, string> = {
 const UNDO_LABELS: Record<string, string> = {
   easy: "Easy to undo", costly: "Costly to undo", one_way: "Can't be undone",
 };
-
-export const cardHasAuthorization = (body: RequestBody): boolean =>
-  body.kind === "approve" || (body.options ?? []).some((o) => !!o.authorization);
 
 function notice(text: string): string {
   return `<p class="preserve">${escapeText(text)}</p>`;
@@ -111,6 +110,46 @@ export function itemDetailHtml(body: RequestBody, itemId: string, evidencePath?:
     return `<p class="preserve muted">${escapeText(item.consequence)}</p>`;
   }
   return "";
+}
+
+function fieldError(name: string, invalidField?: string): string {
+  return name === invalidField ? ' aria-invalid="true" autofocus aria-describedby="field-error"' : "";
+}
+
+function itemControls(body: RequestBody, index: number, form?: URLSearchParams, invalidField?: string,
+  saved?: AnswerRecord | null, evidencePath?: string): string {
+  return itemPrompts(body).map((prompt, n) => {
+    const name = `item-${index}-${n}`;
+    const detail = `detail-${index}-${n}`;
+    const handoff = body.kind === "handoff";
+    const stored = saved?.details?.[prompt.id] ?? "";
+    const confirmed = handoff && saved?.items?.[prompt.id] === "done" && stored === EXPECTED_OBSERVATION;
+    const selected = form ? form.get(name) : confirmed ? EXPECTED_CHOICE : saved?.items?.[prompt.id];
+    const observation = form ? form.get(detail) ?? "" : confirmed ? "" : stored;
+    const options: [string, string][] = handoff
+      ? [[EXPECTED_CHOICE, "Done as expected"], ["blocked", "Blocked"], ["skipped", "Skipped"], ["done", "Done with my own observation"]]
+      : prompt.choices.map(value => [value, value.replaceAll("_", " ")]);
+    const choices = options.map(([value, label], i) =>
+      `<label class="option"><input type="radio" name="${name}" value="${escapeText(value)}"${selected === value ? " checked" : ""}${i === 0 ? fieldError(name, invalidField) : ""}><span>${escapeText(label)}</span></label>`);
+    const title = handoff ? `Step ${n + 1}` : `${prompt.id} · ${prompt.label}`;
+    const detailLabel = handoff ? "What happened? Required for a blocker or your own observation." : "Replacement text (required for Change)";
+    return `<fieldset class="item-card${handoff ? " handoff-step" : ""}"><legend>${escapeText(title)}</legend>
+      ${itemDetailHtml(body, prompt.id, evidencePath ? `${evidencePath}/${n}` : undefined)}<div class="item-choices">${choices.join("")}</div>
+      ${prompt.detailLabel ? `<label class="step-observation">${detailLabel}<textarea name="${detail}" rows="2"${fieldError(detail, invalidField)}>${escapeText(observation)}</textarea></label>` : ""}</fieldset>`;
+  }).join("");
+}
+
+function replyBox(body: RequestBody, index: number, form?: URLSearchParams, invalidField?: string, saved?: AnswerRecord | null): string {
+  const name = `reply-${index}`;
+  const value = form ? form.get(name) ?? [form.get(`custom-${index}`), form.get(`note-${index}`)].filter(Boolean).join("\n\n")
+    : [saved?.custom, saved?.note].filter(Boolean).join("\n\n");
+  const items = itemPrompts(body).length > 0;
+  const written = form ? form.get(`choice-${index}`) === "__custom__" : !!saved?.custom;
+  const hint = items ? "Text on its own is your answer. With item selections, it adds a note."
+    : body.options?.length ? "Text on its own is your answer. With a listed option, it adds a note." : "";
+  return `<label>Your reply<textarea name="${name}" rows="2"${fieldError(name, invalidField)}>${escapeText(value)}</textarea></label>
+    ${hint ? `<p class="muted">${hint}</p>` : ""}
+    ${items ? `<label class="option"><input type="checkbox" name="choice-${index}" value="__custom__"${written ? " checked" : ""}><span>Use only my written reply for this card</span></label>` : ""}`;
 }
 
 export interface SavedHtmlOptions {
@@ -187,10 +226,12 @@ export function pickupStatusHtml(review: ReviewView, waiters: readonly Actor[]):
   const session = first?.owner?.session && first.owner.session !== "default" ? first.owner.session.slice(0, 12) : undefined;
   const machine = first?.owner?.machine;
   const where = [agent, session ? `session ${session}` : undefined, machine ? `on ${machine}` : undefined].filter(Boolean).join(" ");
-  return `<p class="pickup-status" role="status"><strong>Saved — no agent is actively waiting right now.</strong> Return to ${escapeText(where)} and tell it to resume, or run <code>utp resume ${escapeText(review.id)}</code>.</p>`;
+  return `<p class="pickup-status" role="status">Your answers are available to the requesting agent when it resumes.</p>
+    <details><summary>Agent pickup details</summary><p>The requesting session was not waiting when you saved. ${escapeText(where)} can retrieve the answers with <code>utp resume ${escapeText(review.id)}</code>.</p></details>`;
 }
 
-export function editReviewHtml(review: BrowserReview, token: string, returnLink: string, message?: string, statusMessage?: string): string {
+export function editReviewHtml(review: BrowserReview, token: string, returnLink: string, message?: string, statusMessage?: string,
+  form?: URLSearchParams, invalidField?: string): string {
   const cards = review.items.map((item, index) => {
     const b = item.body;
     const ref = `${item.id}@${item.revision}`;
@@ -220,30 +261,20 @@ export function editReviewHtml(review: BrowserReview, token: string, returnLink:
     const controls: string[] = [];
     const prompts = itemPrompts(b);
     if (prompts.length) {
-      for (const [n, prompt] of prompts.entries()) {
-        const cur = item.answer?.items?.[prompt.id] ?? "";
-        const curDetail = item.answer?.details?.[prompt.id] ?? "";
-        controls.push(`<fieldset class="item-card"><legend>${escapeText(prompt.id)} · ${escapeText(prompt.label)}</legend><div class="item-choices">`,
-          ...prompt.choices.map((choice) =>
-            `<label class="option"><input type="radio" name="item-${index}-${n}" value="${escapeText(choice)}"${cur === choice ? " checked" : ""}><span>${escapeText(choice.replaceAll("_", " "))}</span></label>`),
-          "</div>",
-          ...(prompt.detailLabel ? [`<label>${escapeText(prompt.detailLabel)}<textarea name="detail-${index}-${n}" rows="2">${escapeText(curDetail)}</textarea></label>`] : []),
-          "</fieldset>");
-      }
+      controls.push(itemControls(b, index, form, invalidField, item.answer));
     } else if (b.options?.length) {
-      const curChoice = item.answer?.value ?? (item.answer?.custom ? "__custom__" : "");
+      const curChoice = form ? form.get(`choice-${index}`) : item.answer?.custom ? "__custom__" : item.answer?.value;
       const optionRows = b.options.map((option) =>
         `<label class="option"><input type="radio" name="choice-${index}" value="${escapeText(option.id)}"${curChoice === option.id ? " checked" : ""}><span><strong>${escapeText(option.label)}</strong> <small class="muted">(${escapeText(option.id)})</small><br>${escapeText(option.consequence)}</span></label>`);
       if (!hasAuth) {
-        optionRows.push(`<label class="option"><input type="radio" name="choice-${index}" value="__custom__"${curChoice === "__custom__" ? " checked" : ""}><span><strong>Your own answer</strong><br>Use the text box below instead of a listed option.</span></label>`);
+        optionRows.push(`<label class="option"><input type="radio" name="choice-${index}" value="__custom__"${curChoice === "__custom__" ? " checked" : ""}><span><strong>Your own answer</strong><br>Write your reply below.</span></label>`);
       }
       controls.push('<fieldset><legend>Change option</legend>', ...optionRows, "</fieldset>");
     }
     if (hasAuth) {
-      controls.push(`<label>Propose a different scope or ask a question (withholds approval — agent revises before acting)<textarea name="custom-${index}" rows="2"></textarea></label>`);
+      controls.push(`<label>Propose a different scope or ask a question (withholds approval — agent revises before acting)<textarea name="custom-${index}" rows="2">${escapeText(form?.get(`custom-${index}`) ?? "")}</textarea></label>`);
     } else {
-      controls.push(`<label>Your own answer <textarea name="custom-${index}" rows="2">${escapeText(item.answer?.custom ?? "")}</textarea></label>`);
-      controls.push(`<label>Optional note for the agent <textarea name="note-${index}" rows="2">${escapeText(item.answer?.note ?? "")}</textarea></label>`);
+      controls.push(replyBox(b, index, form, invalidField, item.answer));
     }
     return `<article class="edit-card"><h2>${escapeText(b.question)}</h2>${pin}
       <p class="card-badges"><span class="badge badge-rec">Editable before work begins (${escapeText(item.status)})</span></p>
@@ -256,7 +287,7 @@ export function editReviewHtml(review: BrowserReview, token: string, returnLink:
       <p class="card-reference"><code>${escapeText(ref)}</code></p></article>`;
   });
   const banner = statusMessage ? `<p role="status">${escapeText(statusMessage)}</p>` : "";
-  const err = message ? `<p role="alert" class="error">${escapeText(message)}</p>` : "";
+  const err = message ? `<p id="field-error" role="alert" class="error">${escapeText(message)}</p>` : "";
   return page("Edit answers", `<h1>Review status &amp; edits</h1>
     ${review.pinContext ? pinForm(review.pinContext.returnTo) : ""}${pinnedDecisionsHtml(review.pinContext)}
     <p class="muted">You can change or withdraw an answer while it has not begun executing. Once the agent runs <code>utp begin</code>, that card locks.</p>
@@ -300,6 +331,7 @@ export function savedHtml(review: BrowserReview, answers: RecordedBrowserAnswer[
 }
 
 export interface ReviewHtmlOptions {
+  invalidField?: string;
   previewLines?: string[];
   statusMessage?: string;
 }
@@ -371,13 +403,8 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
         ? n => `${review.evidencePath}/${item.id}@${item.revision}/${n}` : undefined));
     }
     if (b.kind !== "notice") {
-      for (const [n, prompt] of itemPrompts(b).entries()) {
-        const detail = itemDetailHtml(b, prompt.id, review.evidencePath ? `${review.evidencePath}/${item.id}@${item.revision}/${n}` : undefined);
-        parts.push(`<fieldset class="item-card"><legend>${escapeText(prompt.id)} · ${escapeText(prompt.label)}</legend>${detail}<div class="item-choices">`, ...prompt.choices.map((choice) =>
-          `<label class="option"><input type="radio" name="item-${index}-${n}" value="${escapeText(choice)}"${checked(`item-${index}-${n}`, choice)}><span>${escapeText(choice.replaceAll("_", " "))}</span></label>`), "</div>");
-        if (prompt.detailLabel) parts.push(`<label>${escapeText(prompt.detailLabel)}<textarea name="detail-${index}-${n}" rows="2">${field(`detail-${index}-${n}`)}</textarea></label>`);
-        parts.push("</fieldset>");
-      }
+      const itemEvidence = review.evidencePath ? `${review.evidencePath}/${item.id}@${item.revision}` : undefined;
+      parts.push(itemControls(b, index, form, opts.invalidField, undefined, itemEvidence));
       if (b.options?.length) {
         const comparing = comparePermissions(b, review.view);
         const optionRows = b.options.map((option) => {
@@ -392,7 +419,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
           return `<label class="option"><input type="radio" name="choice-${index}" value="${escapeText(option.id)}"${checked(`choice-${index}`, option.id)}><span><strong>${escapeText(option.label)}</strong> <small class="muted">(${escapeText(option.id)})</small>${recTag}${defTag}${details}</span></label>`;
         });
         if (!hasAuth && !isSealedBallot(b)) {
-          optionRows.push(`<label class="option"><input type="radio" name="choice-${index}" value="__custom__"${checked(`choice-${index}`, "__custom__")}><span><strong>Your own answer</strong><br>Use the text box below instead of a listed option.</span></label>`);
+          optionRows.push(`<label class="option"><input type="radio" name="choice-${index}" value="__custom__"${checked(`choice-${index}`, "__custom__")}><span><strong>Your own answer</strong><br>Write your reply below.</span></label>`);
         }
         if (comparing) {
           parts.push('<fieldset><legend>Compare permissions and choose</legend><div class="permission-options">', ...optionRows, "</div></fieldset>");
@@ -430,9 +457,10 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
       } else if (hasAuth) {
         parts.push(`<label>Propose a different scope or ask a question (withholds approval — agent revises before acting)<textarea name="custom-${index}" rows="2">${field(`custom-${index}`)}</textarea></label>`);
       } else {
-        parts.push(`<label>Your own answer <textarea name="custom-${index}" rows="2">${field(`custom-${index}`)}</textarea></label>`);
-        parts.push(`<label>Optional note for the agent (keeps your chosen option) <textarea name="note-${index}" rows="2">${field(`note-${index}`)}</textarea></label>`);
+        parts.push(replyBox(b, index, form, opts.invalidField));
       }
+      const extrasOpen = ["action", "sureness", "feedback"].some(key => !!form?.get(`${key}-${index}`));
+      parts.push(`<details data-review-extras${extrasOpen ? " open" : ""}><summary>Optional feedback and other actions</summary>`);
       if (!isSealedBallot(b)) {
         const actionChoices: [string, string][] = [
           ["", "Answer now or leave open"],
@@ -445,7 +473,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
       const sureness = chipGroup(`sureness-${index}`, "How sure are you?", SURENESS.map((choice) =>
         [choice, choice.charAt(0).toUpperCase() + choice.slice(1)]));
       const clarity = chipGroup(`feedback-${index}`, "How clear was this card?", Object.entries(CLARITY_FEEDBACK));
-      parts.push(`<div class="ratings">${sureness}${clarity}</div>`);
+      parts.push(`<div class="ratings">${sureness}${clarity}</div></details>`);
       if (!item.clarification) {
         parts.push('<details><summary>Question or choices unclear?</summary>',
           `<label>What should the agent explain? <textarea name="clarify-note-${index}" rows="2">${field(`clarify-note-${index}`)}</textarea></label>`,
@@ -488,7 +516,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     ${review.pinContext ? pinForm(review.pinContext.returnTo) : ""}${pinnedDecisionsHtml(review.pinContext)}
     ${review.sourceHistoryPath ? `<p><a href="${escapeText(review.sourceHistoryPath)}">View source review</a></p>` : ""}
     ${contextHtml(review.follow_up && review.intent ? { ...review, intent: { ...review.intent, already_done: undefined } } : review)}
-    ${statusBanner}${message ? `<p role="alert" class="error">${escapeText(message)}</p>` : ""}
+    ${statusBanner}${message ? `<p id="field-error" role="alert" class="error">${escapeText(message)}</p>` : ""}
     <form method="post" id="review-form"${draft ? ` data-draft-scope="${draft.scope}" data-draft-expires="${draft.expires}"${form ? " data-server-values" : ""}` : ""}><input type="hidden" name="presentation" value="${escapeText(token)}">
     ${defaults.join("")}${cards.join("")}
     ${draft ? '<p hidden data-draft-status role="status">Unsaved acceptance choices are kept in this tab.</p><button type="button" hidden data-discard-draft class="button-secondary">Clear unsaved acceptance choices</button>' : ""}

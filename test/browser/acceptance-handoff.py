@@ -22,7 +22,7 @@ EXCERPT = "The sample receipt appeared once."
 
 
 @contextmanager
-def fixture(artifact_view=None, editor_bytes=None):
+def fixture(artifact_view=None, editor_bytes=None, requests=None):
     with TemporaryDirectory(prefix="utp-evidence-") as directory:
         root = Path(directory)
         env = {k: v for k, v in os.environ.items() if not k.startswith("UTP_")}
@@ -57,7 +57,7 @@ def fixture(artifact_view=None, editor_bytes=None):
                         "goals": [{"id": "receipt", "goal": "I can tell the message arrived.",
                                    "coverage": "partly_covered", "evidence": evidence}]}
                 batch = {"review": {"intent": {"task_title": "Sample receipt", "asked": "Check the receipt.",
-                         "doing": "Choose whether the wording needs revision.", "scope_delta": "none"}, "requests": [card]}}
+                         "doing": "Choose whether the wording needs revision.", "scope_delta": "none"}, "requests": requests or [card]}}
                 if artifact_view:
                     (root / "editor.html").write_bytes(editor_bytes)
                     card["artifact"] = {"format": "editor", "title": "Edit the loan settings",
@@ -89,7 +89,7 @@ def check_editor(browser, mode, editor_bytes):
             panel.get_by_role("button", name="Add to my note").wait_for()
             editor.locator('[name="loanDays"]').fill("10")
             editor.locator("#editor-export").click()
-            note = page.locator('[name="note-0"]')
+            note = page.locator('[name="reply-0"]')
             assert note.input_value() == ""
             note.fill("Keep the status.")
             panel.get_by_role("button", name="Add to my note").click()
@@ -227,6 +227,49 @@ def repeat_post(page, fields):
         }""", fields)
 
 
+def check_mixed_reply(browser, width, javascript):
+    shared = {"level": 2, "level_reason": "The next print run can change.", "stakes": {"reversibility": "easy"}}
+    steps = [{"id": name, "actor": "reader", "machine": "print desk", "shell": "printer", "command": "Check the " + name,
+              "expected_result": "The " + name + " is visible.", "tested": True, "why_person": "Only the reader can see the sheet."}
+             for name in ["sheet", "stamp"]]
+    cards = [{**shared, "kind": "handoff", "question": "Did both print checks work?",
+              "why_now": "The next print run waits for the result.", "steps": steps},
+             {**shared, "kind": "choose", "category": "approach", "question": "Which paper should we use?",
+              "why_now": "The next print run needs a paper size.", "options": [
+                  {"id": "large", "label": "Large", "consequence": "Print a large sheet."},
+                  {"id": "small", "label": "Small", "consequence": "Print a small sheet."}]}]
+    with fixture(requests=cards) as (cli, review, url):
+        page = browser.new_page(viewport={"width": width, "height": 844}, java_script_enabled=javascript)
+        try:
+            page.goto(url)
+            first, second = page.locator(".handoff-step").all()
+            first.get_by_role("radio", name="Done as expected").check()
+            assert not first.get_by_role("textbox").is_visible()
+            second.get_by_role("radio", name="Blocked").check()
+            reply = page.locator('[name="reply-1"]')
+            page.locator('[name="choice-1"][value="large"]').check()
+            reply.fill("Use the first sheet.")
+            page.get_by_role("button", name="Save answers").click()
+            assert "what blocked step 2" in page.get_by_role("alert").inner_text()
+            missing = second.get_by_role("textbox")
+            assert missing.get_attribute("aria-invalid") == "true"
+            assert first.get_by_role("radio", name="Done as expected").is_checked()
+            assert reply.input_value() == "Use the first sheet."
+            second.get_by_role("radio", name="Done as expected").check()
+            assert not missing.is_visible()
+            page.locator('[name="choice-1"][value="__custom__"]').check()
+            assert reply.input_value() == "Use the first sheet."
+            page.get_by_role("button", name="Save answers").click()
+            page.get_by_role("heading", name="Answers saved").wait_for()
+            received = [item["answer"] for item in cli("resume", review)["cards"]]
+            assert received[0]["items"] == {"sheet": "done", "stamp": "done"}
+            assert set(received[0]["details"].values()) == {"I saw the expected result."}
+            assert received[1]["custom"] == "Use the first sheet."
+            assert not page.get_by_text(re.compile("utp resume ")).is_visible()
+        finally:
+            page.close()
+
+
 def check_overrides(browser):
     for action in ["hide", "answered_elsewhere", "no_longer_matters"]:
         with fixture() as (cli, review, url):
@@ -235,6 +278,7 @@ def check_overrides(browser):
                 page.goto(url)
                 page.locator('[name="item-0-0"][value="accepted"]').check()
                 override = page.locator(f'[name="action-0"][value="{action}"]')
+                page.get_by_text("Optional feedback and other actions", exact=True).click()
                 override.check()
                 page.reload()
                 assert override.is_checked()
@@ -268,7 +312,7 @@ def exercise(browser, engine, width, js, output):
             if output:
                 page.screenshot(path=output / f"{engine}-{width}-{'js' if js else 'html'}.png")
             choice = page.locator('input[name="item-0-0"][value="partly"]')
-            note = page.locator('[name="note-0"]')
+            note = page.locator('[name="reply-0"]')
             choice.check()
             note.fill("Please clarify when I can leave.")
             external = page.get_by_role("link", name=re.compile(r"receipt\.txt on GitHub"))
@@ -311,15 +355,17 @@ def exercise(browser, engine, width, js, output):
                 repeat_post(page, fields)
                 assert note.input_value() == "A newer note after preview."
                 assert not page.locator(".combined-summary").is_visible()
-                custom = page.locator('[name="custom-0"]')
-                custom.fill("A conflicting custom answer")
+                written = page.get_by_role("checkbox", name="Use only my written reply for this card")
+                written.check()
+                note.fill("")
                 invalid = page.locator("#review-form").evaluate("form => [...new FormData(form)]")
                 page.get_by_role("button", name="Save answers").click()
                 page.get_by_role("alert").wait_for()
-                custom.fill("")
+                assert note.get_attribute("aria-invalid") == "true" and written.is_checked()
+                written.uncheck()
                 note.fill("Please clarify when I can leave.")
                 repeat_post(page, invalid)
-                assert custom.input_value() == "" and note.input_value().startswith("Please clarify")
+                assert not written.is_checked() and note.input_value().startswith("Please clarify")
                 page.get_by_role("button", name="Check combined plan").click()
                 page.get_by_text("Nothing is saved yet.", exact=True).wait_for()
             page.get_by_role("button", name="Confirm and save").first.click()
@@ -354,6 +400,8 @@ if __name__ == "__main__":
         for name in ["chromium", "webkit"]:
             browser = getattr(playwright, name).launch()
             try:
+                check_mixed_reply(browser, 390 if name == "webkit" else 1280, name == "webkit")
+                print(f"{name} saved the two-step handoff and the written choice.", flush=True)
                 for width, enabled in [(390, True), (1280, True), (390, False)]:
                     rows.append(exercise(browser, name, width, enabled, args.output))
                     print(json.dumps(rows[-1]), flush=True)
