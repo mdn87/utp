@@ -45,17 +45,32 @@ export function hasPairedVideos(items: readonly EvidenceItem[]): boolean {
   return media.length === 2 && media.every(entry => entry.type === "video/mp4");
 }
 
+export function hasVisualImages(items: readonly EvidenceItem[]): boolean {
+  return visualEvidence(items).some(entry => entry.type.startsWith("image/"));
+}
+
 /** Comparison filenames can be private. Describe each proof using the supplied claim. */
 export function comparisonEvidenceHtml(items: readonly EvidenceItem[], attachmentUrl: (index: number) => string, interactive = false): string {
   const display = visualEvidence(items);
   const shown = new Set(display.map(({ index }) => index));
+  const hasImages = display.some(({ type }) => type.startsWith("image/"));
+  let imgIndex = 0;
   const figures = display.map(({ item, index, type }) => {
     const url = escapeText(attachmentUrl(index));
     const label = escapeText(item.claim);
-    const media = type === "video/mp4"
-      ? `<video controls playsinline preload="metadata" src="${url}" aria-label="${label}"></video>`
-      : `<img src="${url}" alt="${label}">`;
-    return `<figure><figcaption>${label} <small>(${escapeText(item.kind)}, ${escapeText(item.date)})</small></figcaption>${media}<a href="${url}" target="_blank" rel="noopener noreferrer">Open full-size evidence</a></figure>`;
+    if (type === "video/mp4") {
+      const media = `<video controls playsinline preload="metadata" src="${url}" aria-label="${label}"></video>`;
+      return `<figure><figcaption>${label} <small>(${escapeText(item.kind)}, ${escapeText(item.date)})</small></figcaption>${media}<a href="${url}" target="_blank" rel="noopener noreferrer">Open full-size evidence</a></figure>`;
+    }
+    const idx = imgIndex++;
+    const img = `<img src="${url}" alt="${label}">`;
+    const head = interactive
+      ? `<div class="compare-figure-head"><figcaption>${label} <small>(${escapeText(item.kind)}, ${escapeText(item.date)})</small></figcaption><button type="button" class="button-secondary compare-zoom-btn" data-lightbox-open="${idx}">Full screen</button></div>`
+      : `<figcaption>${label} <small>(${escapeText(item.kind)}, ${escapeText(item.date)})</small></figcaption>`;
+    const media = interactive
+      ? `<button type="button" class="compare-media-trigger" data-lightbox-open="${idx}" aria-label="Inspect ${label} full screen">${img}</button>`
+      : img;
+    return `<figure>${head}${media}<a href="${url}" target="_blank" rel="noopener noreferrer">Open full-size evidence</a></figure>`;
   });
   const other = items.flatMap((item, index) => {
     if (shown.has(index)) return [];
@@ -64,7 +79,16 @@ export function comparisonEvidenceHtml(items: readonly EvidenceItem[], attachmen
       : escapeText(item.source);
     return [`<li>${escapeText(item.claim)} (${escapeText(item.kind)}, ${source}, ${escapeText(item.date)})</li>`];
   });
-  return (figures.length ? `<section class="attachment-comparison compare" aria-label="Comparison evidence">${figures.join("")}</section>` : "")
+  const toolbar = interactive && hasImages
+    ? `<div class="compare-toolbar" role="toolbar" aria-label="Comparison view controls"><button type="button" class="button-secondary" data-compare-mode="stack" aria-pressed="true">Stacked (large)</button><button type="button" class="button-secondary" data-compare-mode="side-by-side" aria-pressed="false">Side by side</button><button type="button" class="button-secondary" data-lightbox-open="0">Inspect full screen</button><span class="compare-hint">Click any image for full-screen A/B toggle &amp; 100% zoom</span></div>`
+    : "";
+  const section = figures.length
+    ? `<section class="attachment-comparison compare"${interactive && hasImages ? ' data-compare-layout="stack"' : ""} aria-label="Comparison evidence">${figures.join("")}</section>`
+    : "";
+  const visualBlock = figures.length && interactive && hasImages
+    ? `<div class="compare-stage compare-visual">${toolbar}${section}</div>`
+    : section;
+  return visualBlock
     + (interactive && hasPairedVideos(items) ? '<button type="button" class="button-secondary" data-play-comparison>Play both from the start</button>' : "")
     + (other.length ? `<ul class="item-evidence">${other.join("")}</ul>` : "");
 }

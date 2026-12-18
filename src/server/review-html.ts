@@ -13,7 +13,7 @@ import { cardHasAuthorization, EXPECTED_CHOICE, EXPECTED_OBSERVATION } from "./r
 import { waiverNotes } from "../core/quality.js";
 import { CLARITY_FEEDBACK, SURENESS, type Actor, type AnswerRecord, type OptionSpec, type RequestBody } from "../core/types.js";
 import { reviewStyle, themeColor } from "./review-style.js";
-import { comparisonEvidenceHtml, goalEvidenceHtml, hasPairedVideos } from "./evidence-html.js";
+import { comparisonEvidenceHtml, goalEvidenceHtml, hasPairedVideos, hasVisualImages } from "./evidence-html.js";
 import { acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
 import { escapeText } from "./html-text.js";
 import { artifactHtml, artifactScript } from "./artifact-html.js";
@@ -31,10 +31,108 @@ const playComparisons = `document.addEventListener("click", (event) => {
 });`;
 export const comparisonScriptHash = createHash("sha256").update(playComparisons).digest("base64");
 
+const imageInspectorScript = `(() => {
+  const dialog = document.getElementById("utp-lightbox");
+  if (!(dialog instanceof HTMLDialogElement)) return;
+  const img = dialog.querySelector("[data-lightbox-img]");
+  const tabs = dialog.querySelector("[data-lightbox-tabs]");
+  const viewport = dialog.querySelector("[data-lightbox-viewport]");
+  const zoomBtn = dialog.querySelector("[data-lightbox-zoom]");
+  if (!(img instanceof HTMLImageElement) || !(tabs instanceof HTMLElement) || !(viewport instanceof HTMLElement) || !(zoomBtn instanceof HTMLButtonElement)) return;
+  let items = [];
+  let active = 0;
+  const setZoom = (actual) => {
+    viewport.dataset.zoom = actual ? "actual" : "fit";
+    zoomBtn.setAttribute("aria-pressed", actual ? "true" : "false");
+    zoomBtn.textContent = actual ? "Fit to screen" : "100% actual size";
+  };
+  const show = (index, focusTab = false) => {
+    if (!items.length) return;
+    active = (index + items.length) % items.length;
+    const item = items[active];
+    img.src = item.src;
+    img.alt = item.label;
+    for (const btn of tabs.querySelectorAll("button")) {
+      const isCurrent = Number(btn.dataset.idx) === active;
+      btn.setAttribute("aria-pressed", isCurrent ? "true" : "false");
+      if (focusTab && isCurrent && btn instanceof HTMLButtonElement) btn.focus();
+    }
+    viewport.scrollTop = 0;
+    viewport.scrollLeft = 0;
+  };
+  const openGroup = (scope, start) => {
+    const imgs = Array.from(scope.querySelectorAll("img"));
+    if (!imgs.length) return;
+    items = imgs.map((el, i) => ({
+      src: el.currentSrc || el.src,
+      label: el.alt || el.closest("figure")?.querySelector("figcaption")?.textContent?.trim() || ("Image " + (i + 1)),
+    }));
+    tabs.textContent = "";
+    items.forEach((item, i) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "button-secondary";
+      btn.dataset.idx = String(i);
+      btn.textContent = item.label;
+      btn.addEventListener("click", () => show(i));
+      tabs.appendChild(btn);
+    });
+    setZoom(false);
+    show(start);
+    dialog.showModal();
+  };
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const modeBtn = event.target.closest("[data-compare-mode]");
+    if (modeBtn instanceof HTMLButtonElement) {
+      const stage = modeBtn.closest(".compare-stage");
+      const grid = stage?.querySelector(".compare");
+      const mode = modeBtn.dataset.compareMode;
+      if (grid && mode) {
+        grid.setAttribute("data-compare-layout", mode);
+        for (const b of stage.querySelectorAll("[data-compare-mode]")) {
+          b.setAttribute("aria-pressed", b === modeBtn ? "true" : "false");
+        }
+      }
+      return;
+    }
+    const trigger = event.target.closest("[data-lightbox-open]");
+    if (trigger instanceof HTMLElement) {
+      const scope = trigger.closest(".compare-stage") || trigger.closest("figure") || document;
+      openGroup(scope, Number(trigger.dataset.lightboxOpen || "0") || 0);
+      return;
+    }
+    if (event.target.closest("[data-lightbox-close]") || event.target === dialog) {
+      dialog.close();
+      return;
+    }
+    if (event.target.closest("[data-lightbox-zoom]") || event.target === img) {
+      setZoom(viewport.dataset.zoom !== "actual");
+    }
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (!dialog.open) return;
+    if (event.key === "ArrowRight") { event.preventDefault(); show(active + 1, true); }
+    else if (event.key === "ArrowLeft") { event.preventDefault(); show(active - 1, true); }
+    else if (event.key.toLowerCase() === "z") { event.preventDefault(); setZoom(viewport.dataset.zoom !== "actual"); }
+    else if (items.length > 1 && /^[1-9]$/.test(event.key)) {
+      const idx = Number(event.key) - 1;
+      if (idx < items.length) { event.preventDefault(); show(idx, true); }
+    }
+  });
+})();`;
+export const imageInspectorHash = createHash("sha256").update(imageInspectorScript).digest("base64");
+export const imageInspectorTag = `<script>${imageInspectorScript}</script>`;
+
 export const reviewHasVideoComparison = (review: ReviewView): boolean =>
   review.items.some((item) => (item.body.kind === "choose" && hasPairedVideos(item.body.evidence ?? []))
     || item.body.kind === "judge"
     && (item.body.previews ?? []).some((p) => "media_type" in p && p.media_type === "video/mp4"));
+
+export const reviewHasImageComparison = (review: BrowserReview): boolean =>
+  review.items.some((item) =>
+    (Array.isArray(item.body.previews) && item.body.previews.some((p) => "media_type" in p && p.media_type.startsWith("image/")))
+    || (item.body.kind === "choose" && !!review.evidencePath && hasVisualImages(item.body.evidence ?? [])));
 
 const KIND_LABELS: Record<string, string> = {
   choose: "Choice", approve: "Approval", handoff: "Manual step", clarify: "Clarification",
@@ -376,20 +474,33 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     for (const dependency of dependencyLabels(b, review.items, review.resolved_dependencies)) parts.push(notice(`Depends on ${dependency}`));
     if (Object.keys(b.glossary ?? {}).length) parts.push("<dl>", ...Object.entries(b.glossary ?? {}).map(([term, meaning]) =>
       `<dt>${escapeText(term)}</dt><dd>${escapeText(meaning)}</dd>`), "</dl>");
-    const previewBlocks = (Array.isArray(b.previews) ? b.previews : []).map((preview) => {
+    const rawPreviews = Array.isArray(b.previews) ? b.previews : [];
+    const hasImagePreviews = rawPreviews.some((p) => "media_type" in p && p.media_type.startsWith("image/"));
+    let previewImgIndex = 0;
+    const previewBlocks = rawPreviews.map((preview) => {
       const label = escapeText(preview.label);
-      const content = "text" in preview
-        ? `<pre>${escapeText(preview.text)}</pre>`
-        : preview.media_type === "video/mp4"
-          ? `<video controls muted playsinline preload="metadata" aria-label="${label}" src="data:video/mp4;base64,${escapeText(preview.data)}"></video>`
-          : `<img src="data:${escapeText(preview.media_type)};base64,${escapeText(preview.data)}" alt="${label}">`;
-      return `<figure><figcaption>${label}</figcaption>${content}</figure>`;
+      if ("text" in preview) {
+        return `<figure><figcaption>${label}</figcaption><pre>${escapeText(preview.text)}</pre></figure>`;
+      }
+      if (preview.media_type === "video/mp4") {
+        return `<figure><figcaption>${label}</figcaption><video controls muted playsinline preload="metadata" aria-label="${label}" src="data:video/mp4;base64,${escapeText(preview.data)}"></video></figure>`;
+      }
+      const idx = previewImgIndex++;
+      const img = `<img src="data:${escapeText(preview.media_type)};base64,${escapeText(preview.data)}" alt="${label}">`;
+      return `<figure><div class="compare-figure-head"><figcaption>${label}</figcaption><button type="button" class="button-secondary compare-zoom-btn" data-lightbox-open="${idx}">Full screen</button></div><button type="button" class="compare-media-trigger" data-lightbox-open="${idx}" aria-label="Inspect ${label} full screen">${img}</button></figure>`;
     });
     if (b.kind === "judge") {
-      parts.push(`<div class="compare">${previewBlocks.join("")}</div>`);
+      if (hasImagePreviews) {
+        const toolbar = `<div class="compare-toolbar" role="toolbar" aria-label="Comparison view controls"><button type="button" class="button-secondary" data-compare-mode="stack" aria-pressed="true">Stacked (large)</button><button type="button" class="button-secondary" data-compare-mode="side-by-side" aria-pressed="false">Side by side</button><button type="button" class="button-secondary" data-lightbox-open="0">Inspect full screen</button><span class="compare-hint">Click any image for full-screen A/B toggle &amp; 100% zoom</span></div>`;
+        parts.push(`<div class="compare-stage compare-visual">${toolbar}<div class="compare" data-compare-layout="stack">${previewBlocks.join("")}</div></div>`);
+      } else {
+        parts.push(`<div class="compare">${previewBlocks.join("")}</div>`);
+      }
       if (b.previews?.length === 2 && b.previews.every((p) => "media_type" in p && p.media_type === "video/mp4")) {
         parts.push('<button type="button" class="button-secondary" data-play-comparison>Play both from the start</button>');
       }
+    } else if (hasImagePreviews) {
+      parts.push(`<div class="compare-stage compare-visual">${previewBlocks.join("")}</div>`);
     } else {
       parts.push(...previewBlocks);
     }
@@ -511,6 +622,9 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     : "";
   const statusBanner = opts.statusMessage ? `<p role="status">${escapeText(opts.statusMessage)}</p>` : "";
   const videoScript = reviewHasVideoComparison(review) ? `<script>${playComparisons}</script>` : "";
+  const imageLightbox = reviewHasImageComparison(review)
+    ? `<dialog class="image-lightbox" id="utp-lightbox" aria-label="Full-size image comparison"><div class="lightbox-bar"><div class="lightbox-tabs" data-lightbox-tabs></div><span class="lightbox-hint">&larr; / &rarr; switch &middot; Z zoom &middot; Esc close</span><div class="lightbox-actions"><button type="button" class="button-secondary" data-lightbox-zoom aria-pressed="false">100% actual size</button><button type="button" class="button-secondary" data-lightbox-close>Close</button></div></div><div class="lightbox-viewport" data-lightbox-viewport data-zoom="fit"><img data-lightbox-img alt=""></div></dialog>${imageInspectorTag}`
+    : "";
   return page(previewBlock ? "Not saved yet" : "Review", `<h1>Review</h1><p class="count">${countText}</p>
     ${previewBlock}
     ${review.pinContext ? pinForm(review.pinContext.returnTo) : ""}${pinnedDecisionsHtml(review.pinContext)}
@@ -523,7 +637,7 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     <div class="form-actions">
       <button type="submit" name="preview" value="1" class="button-secondary">Check combined plan</button>
       <button type="submit">${opts.previewLines?.length ? "Confirm and save" : "Save answers"}</button>
-    </div></form>${videoScript}${draft ? acceptanceDraftTag : ""}${review.evidencePath && review.items.some(i => i.body.artifact) ? artifactScript : ""}`);
+    </div></form>${videoScript}${imageLightbox}${draft ? acceptanceDraftTag : ""}${review.evidencePath && review.items.some(i => i.body.artifact) ? artifactScript : ""}`);
 }
 
 export function page(title: string, body: string): string {

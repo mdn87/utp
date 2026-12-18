@@ -4,7 +4,7 @@ import type { ReviewView } from "../cli/render.js";
 import { ballotContent, Engine, type BrowserAnswer } from "../core/engine.js";
 import { readCardReply } from "./review-input.js";
 import { EXIT, type Actor, type ClarificationRequest, type Disposition, type OpResult } from "../core/types.js";
-import { comparisonScriptHash, editReviewHtml, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
+import { comparisonScriptHash, editReviewHtml, imageInspectorHash, imageInspectorTag, page, pickupStatusHtml, reviewHasVideoComparison, reviewHtml, savedHtml, type BrowserReview } from "./review-html.js";
 import { linkKey, ReviewLinks, token } from "./review-links.js";
 import { acceptanceDraftHash, acceptanceDraftTag, clearAcceptanceDraft } from "./acceptance-draft.js";
 import { sendArtifact, sendCardAttachment, sendGoalAttachment } from "./attachments.js";
@@ -16,8 +16,12 @@ export const answerable = (status: string): boolean => ["queued", "presented", "
 
 export function sendHtml(response: ServerResponse, code: number, html: string, cookie?: string, allowVideoScript = false): void {
   const hasArtifact = html.includes(artifactScript);
-  const hashes = [allowVideoScript ? comparisonScriptHash : "", html.includes(acceptanceDraftTag) ? acceptanceDraftHash : "", hasArtifact ? artifactHash : ""]
-    .filter(Boolean).map(hash => `'sha256-${hash}'`);
+  const hashes = [
+    allowVideoScript ? comparisonScriptHash : "",
+    html.includes(imageInspectorTag) ? imageInspectorHash : "",
+    html.includes(acceptanceDraftTag) ? acceptanceDraftHash : "",
+    hasArtifact ? artifactHash : "",
+  ].filter(Boolean).map(hash => `'sha256-${hash}'`);
   const originalMedia = html.includes('<section class="attachment-comparison compare"');
   const csp = ["default-src 'none'", "style-src 'unsafe-inline'", originalMedia ? "img-src data: 'self'" : "img-src data:",
     ...(hasArtifact ? ["frame-src 'self'"] : []),
