@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "./support/tmp.js";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { EventStore, StoreBusyError } from "../src/core/store.js";
+import { EventStore, StoreBusyError, staleLockReason, type HolderProbe } from "../src/core/store.js";
 
 const fresh = () => mkdtempSync(path.join(tmpdir(), "utp-store-"));
 const writer = fileURLToPath(new URL("./fixtures/crash-writer.js", import.meta.url));
@@ -106,3 +106,79 @@ for (const crashAt of ["after-payload", "mid-event", "after-event"] as const) {
     s.close();
   });
 }
+
+// The fault this guards: a machine restarted while a store was open, so its
+// lock file stayed. In the new boot the old process id was the id of a thread
+// in another process. "Is something running with this id" said yes, and the
+// store refused every command from then on.
+// These run against what a real machine answers. The last two name this
+// test's own process, which is running, so only what the lock recorded can
+// mark it stale.
+const aThread = (): number => {
+  const id = readdirSync("/proc/self/task").map(Number).find((task) => task !== process.pid);
+  assert.ok(id, "the test process has more than one thread");
+  return id;
+};
+const leftBehind: Array<[string, () => object, RegExp]> = [
+  ["a lock whose id now belongs to a thread", () => ({ pid: aThread() }), /thread/],
+  ["a lock from an earlier boot whose id a process has", () => ({ pid: process.pid, boot_id: "an-earlier-boot" }), /before this machine last started/],
+  ["a lock whose id went to a process that started later", () => ({ pid: process.pid, start_ticks: 1 }), /started later/],
+];
+for (const [what, holder, why] of leftBehind) {
+  test(`${what} is taken over, and the old lock is written down`, { skip: process.platform !== "linux" }, () => {
+    const dir = fresh();
+    const left = JSON.stringify({ ...holder(), host: hostname(), started_at: "2026-01-01T00:00:00.000Z" });
+    writeFileSync(path.join(dir, "store.lock"), left);
+    const store = new EventStore(dir);
+    store.open();
+    store.close();
+    const kept = readFileSync(path.join(dir, "quarantine.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { reason: string; text: string });
+    assert.equal(kept.length, 1);
+    assert.match(kept[0]!.reason, why);
+    assert.equal(kept[0]!.text, left);
+  });
+}
+
+// The decision itself, with what the machine would answer supplied, so every platform tests it.
+const answers = (over: Partial<HolderProbe> = {}): HolderProbe => ({
+  alive: () => true,
+  isThread: () => false,
+  bootId: () => "boot-a",
+  startTicks: () => 1000,
+  ...over,
+});
+const held = { pid: 41, host: "here", started_at: "2026-01-01T00:00:00.000Z", boot_id: "boot-a", start_ticks: 1000 };
+
+test("a lock is honoured while its holder runs, in the boot and with the start it recorded", () => {
+  assert.equal(staleLockReason(held, "here", answers()), null);
+});
+
+test("a lock is stale once its process has ended", () => {
+  assert.equal(staleLockReason(held, "here", answers({ alive: () => false })), "its process has ended");
+});
+
+test("a lock is stale when its id names a thread, even an older lock that records nothing more", () => {
+  const older = { pid: 41, host: "here", started_at: "2026-01-01T00:00:00.000Z" };
+  assert.match(staleLockReason(older, "here", answers({ isThread: () => true })) ?? "", /thread/);
+});
+
+test("a lock from an earlier boot is stale though a process has its id", () => {
+  assert.match(staleLockReason(held, "here", answers({ bootId: () => "boot-b" })) ?? "", /before this machine last started/);
+});
+
+test("a lock is stale when its id went to a process that started later", () => {
+  assert.match(staleLockReason(held, "here", answers({ startTicks: () => 2500 })) ?? "", /started later/);
+});
+
+test("what the machine cannot tell is never held against a running holder", () => {
+  const unknown = answers({ isThread: () => null, bootId: () => null, startTicks: () => null });
+  assert.equal(staleLockReason(held, "here", unknown), null);
+});
+
+test("an older lock is honoured while a process has its id", () => {
+  assert.equal(staleLockReason({ pid: 41, host: "here" }, "here", answers()), null);
+});
+
+test("a lock from another machine is never judged here", () => {
+  assert.equal(staleLockReason({ ...held, host: "elsewhere" }, "here", answers({ alive: () => false })), null);
+});

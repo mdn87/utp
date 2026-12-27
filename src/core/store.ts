@@ -62,6 +62,81 @@ function isAlive(pid: number): boolean {
   }
 }
 
+/** What a lock file records about its holder. The last two are written on Linux only. */
+export interface LockInfo {
+  pid?: number;
+  host?: string;
+  started_at?: string;
+  /** The id of the boot the lock was taken in. */
+  boot_id?: string;
+  /** When the holder started, in clock ticks since that boot. */
+  start_ticks?: number;
+}
+
+/** What can be learned about whatever has a lock's process id now. null: not known here. */
+export interface HolderProbe {
+  alive(pid: number): boolean;
+  isThread(pid: number): boolean | null;
+  bootId(): string | null;
+  startTicks(pid: number): number | null;
+}
+
+const LOCK_HOLDER_ENDED = "its process has ended";
+
+/**
+ * Why a lock file no longer has a holder, or null while it may still have one.
+ *
+ * "Something is running with this id" is not enough. After a restart the id
+ * can belong to another process, or on Linux to a thread of one, and the lock
+ * would then be honoured for as long as that runs. The checks that go further
+ * use the boot's id and the holder's start counted from boot. They never use
+ * the wall clock: a machine whose clock was wrong when the lock was written
+ * would have a live holder's lock taken from it.
+ */
+export function staleLockReason(info: LockInfo, host: string, probe: HolderProbe): string | null {
+  if (info.host !== host || typeof info.pid !== "number") return null;
+  if (!probe.alive(info.pid)) return LOCK_HOLDER_ENDED;
+  // A holder records its process id, so an id that names a thread is not the holder.
+  if (probe.isThread(info.pid) === true) return "its id now belongs to a thread of another process";
+  const boot = probe.bootId();
+  if (typeof info.boot_id === "string" && boot !== null && info.boot_id !== boot) {
+    return "it was taken before this machine last started";
+  }
+  const ticks = probe.startTicks(info.pid);
+  if (typeof info.start_ticks === "number" && ticks !== null && info.start_ticks !== ticks) {
+    return "its id now belongs to a process that started later";
+  }
+  return null;
+}
+
+function readProc(file: string): string | null {
+  if (process.platform !== "linux") return null;
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+const systemProbe: HolderProbe = {
+  alive: isAlive,
+  isThread(pid) {
+    const group = /^Tgid:\s*(\d+)$/m.exec(readProc(`/proc/${pid}/status`) ?? "");
+    return group ? Number(group[1]) !== pid : null;
+  },
+  bootId() {
+    return readProc("/proc/sys/kernel/random/boot_id")?.trim() || null;
+  },
+  startTicks(pid) {
+    const stat = readProc(`/proc/${pid}/stat`);
+    if (stat === null) return null;
+    // The name in parentheses can hold spaces and parentheses. The fields after
+    // the last ")" are fixed, and the start time is the 20th of them.
+    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isSafeInteger(ticks) ? ticks : null;
+  },
+};
+
 export class EventStore {
   private events: StoredEvent[] = [];
   private byOp = new Map<string, StoredEvent>();
@@ -178,7 +253,13 @@ export class EventStore {
   }
 
   private acquireLock(): void {
-    const holder = JSON.stringify({ pid: process.pid, host: os.hostname(), started_at: new Date().toISOString() });
+    const holder = JSON.stringify({
+      pid: process.pid,
+      host: os.hostname(),
+      started_at: new Date().toISOString(),
+      boot_id: systemProbe.bootId() ?? undefined,
+      start_ticks: systemProbe.startTicks(process.pid) ?? undefined,
+    });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const fd = openSync(this.lockPath, "wx");
@@ -188,10 +269,18 @@ export class EventStore {
         return;
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-        let info: { pid?: number; host?: string } = {};
-        try { info = JSON.parse(readFileSync(this.lockPath, "utf8")) as typeof info; } catch { /* unreadable lock */ }
-        const stale = info.host === os.hostname() && typeof info.pid === "number" && !isAlive(info.pid);
-        if (!stale || attempt > 0) throw new StoreBusyError(this.lockPath, `${info.host ?? "?"}:${info.pid ?? "?"}`);
+        let text = "";
+        let info: LockInfo = {};
+        try {
+          text = readFileSync(this.lockPath, "utf8");
+          info = JSON.parse(text) as LockInfo;
+        } catch { /* unreadable lock */ }
+        const reason = staleLockReason(info, os.hostname(), systemProbe);
+        if (reason === null || attempt > 0) throw new StoreBusyError(this.lockPath, `${info.host ?? "?"}:${info.pid ?? "?"}`);
+        // A process that simply ended leaves its lock behind, and that lock goes as before.
+        // Any other reason means something is running under the holder's id, so the lock
+        // is written down before it is replaced.
+        if (reason !== LOCK_HOLDER_ENDED) this.quarantine(`stale lock: ${reason}`, Buffer.from(text));
         unlinkSync(this.lockPath);
       }
     }
