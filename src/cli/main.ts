@@ -26,6 +26,7 @@ import { createToken } from "../server/tokens.js";
 import { call, CliError, currentSession, readConfig, utpHome, writeConfig } from "./client.js";
 import { closeout } from "./closeout.js";
 import { closeoutHook } from "./closeout-hook.js";
+import { pickup, pickedUp, watchFlush } from "./pickup.js";
 import { checkout, fingerprints, projectFor, readRegistry, register } from "./registry.js";
 import { cardMarkdown, dependencyLabels, grantText, pinsText, resultText, reviewMarkdown, type RequestView, type ReviewView } from "./render.js";
 import type { DecisionPin } from "../core/decision-pins.js";
@@ -73,6 +74,7 @@ Answers     review [<review-id>] [--feedback] [--recent]
                         [--clarify] [--withdraw] [--hide-until <time>] [--disposition answered_elsewhere|no_longer_matters]
             wait <id> [--timeout <seconds>] [--authority-file <decision.json>]
             resume [<review-id>]
+            pickup <enable|disable|status|run>    (local Codex reminders)
 Execution   claim-default <id>
             resolve-late <id> --resolution keep|redo
             begin <grant>
@@ -333,6 +335,12 @@ async function main(argv: string[]): Promise<number> {
   if (delivering && !isViewMode(view)) throw new CliError(EXIT.CHECK_FAILED, "Choose auto, plain or rich for the review view.");
 
   switch (verb) {
+    case "pickup": {
+      const r = await pickup(rest[0] ?? "status");
+      return out(r, r.enabled
+        ? `Codex pickup is on. Watching ${r.pending} reviews. Queued ${r.queued}, uncertain ${r.uncertain}, unavailable ${r.unavailable}.`
+        : "Codex pickup is off.");
+    }
     case "formats": {
       const format = rest[0];
       if (format !== undefined && !Object.hasOwn(FORMATS, format)) throw new CliError(EXIT.OTHER, "Run utp formats to list the available formats.");
@@ -573,6 +581,7 @@ async function main(argv: string[]): Promise<number> {
       const flushArgs = { review: reviewId, view, intent: batch.intent, requests_hash: await draftHash(batch.requests, project) };
       const flushed = await call("flush", flushArgs, { project, opId: opId ? `${opId}:flush` : undefined });
       if (flushed.code !== EXIT.OK || !flushed.review_id) return out(flushed);
+      watchFlush(project, flushed);
       const needsVerifiedPage = flushed.route === "conversation" && flushed.needs_verified_channel === true && flushed.chat_provenance === false;
       if (flushed.route === "review-page" || needsVerifiedPage) {
         const page = await call("review-page.prepare", { review: flushed.review_id }, { project });
@@ -609,6 +618,7 @@ async function main(argv: string[]): Promise<number> {
       }
       const r = await call("flush", args, { project, opId });
       if (r.code !== EXIT.OK || !r.review_id) return out(r);
+      watchFlush(project, r);
       const needsVerifiedPage = r.route === "conversation" && r.needs_verified_channel === true && r.chat_provenance === false;
       if (r.route === "review-page" || needsVerifiedPage) {
         const page = await call("review-page.prepare", { review: r.review_id }, { project });
@@ -814,8 +824,10 @@ async function main(argv: string[]): Promise<number> {
       const files = (probe.basis_files as string[] | undefined) ?? [];
       const basis = fingerprints(root, files);
       const r = await call("resume", { ...(review ? { review } : {}), basis }, { project });
-      if (r.code !== EXIT.OK || flags.json) return out(r);
       const cards = (r.cards as ResumeCardPacket[] | undefined) ?? [];
+      if (review && r.code === EXIT.OK) pickedUp(project, cards.filter(c =>
+        !c.needs_takeover && c.owner.session === currentSession()));
+      if (r.code !== EXIT.OK || flags.json) return out(r);
       if (!cards.length) return out(r, review ? `No active cards in review ${review}.` : "Nothing open to resume.");
       const lines = cards.map((c) => {
         const extras: string[] = [];
@@ -882,6 +894,9 @@ async function main(argv: string[]): Promise<number> {
         const r = await call("wait", { id, timeout_s: Math.ceil(remaining / 1000), basis: fingerprints(root, files),
           ...(authority && draft ? { authority: authority.authorization, authority_level: draft.level } : {}) },
           { project, opId, timeoutMs: remaining + 60_000 });
+        if (r.code === EXIT.OK && r.role === "owner" && typeof r.id === "string" && typeof r.revision === "number") {
+          pickedUp(project, [{ id: r.id, revision: r.revision, answer: r.answer as ResumeCardPacket["answer"] }]);
+        }
         if (r.code !== EXIT.WAITING || Date.now() >= deadline) return out(r, r.code === EXIT.WAITING ? `Still waiting (${String(r.status)}).` : undefined);
       }
     }

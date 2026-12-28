@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../src/server/http.js";
 import { createToken } from "../src/server/tokens.js";
+import { localPickup, pickup } from "../src/cli/pickup.js";
 import { DIALOG_SURFACES, projectReviewToDialog } from "../src/core/native-dialog.js";
 import type { ReviewView } from "../src/cli/render.js";
 import { KINDS, type RequestBody } from "../src/core/types.js";
@@ -49,6 +50,79 @@ function repo(remote?: string): string {
   if (remote) execFileSync("git", ["remote", "add", "origin", remote], { cwd: dir });
   return dir;
 }
+
+test("page answer reaches only the flushing thread without the poller claiming an approval", async () => {
+  const data = mkdtempSync(path.join(tmpdir(), "pickup-service-"));
+  const svc = await startServer({ dataDir: data, port: 0 });
+  const id = randomUUID();
+  const o = { cwd: repo(), home: mkdtempSync(path.join(tmpdir(), "pickup-client-")),
+    env: { UTP_SESSION: "", CODEX_THREAD_ID: id, ANTIGRAVITY_CONVERSATION_ID: "" } };
+  async function run(...args: string[]) {
+    const result = await utp([...args, "--json"], o);
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  }
+  const original = process.env;
+  try {
+    await utp(["connect", svc.url], { ...o, input: createToken(data, "workstation") });
+    await run("init");
+    await run("pickup", "enable");
+    assert.equal((await utp(["new", "approve", "--file", "approve.json"], o)).code, 0);
+    const card = JSON.parse(readFileSync(path.join(o.cwd, "approve.json"), "utf8"));
+    const messages: string[] = [];
+    // The scheduled process has the same machine token but no owner session.
+    process.env = { ...original, UTP_HOME: o.home, UTP_SERVER: "", UTP_SESSION: "", CODEX_THREAD_ID: "" };
+    const poll = () => pickup("run", { ...localPickup, available: () => true, queue(thread, message) {
+      assert.equal(thread, id);
+      messages.push(message);
+      return "queued";
+    } });
+    for (const scenario of ["approve", "already read", "clarify then refuse"]) {
+      const immediate = scenario === "approve";
+      const clarify = scenario === "clarify then refuse";
+      const question = immediate ? "Enable the import?" : clarify ? "Send the report?" : "Publish the report?";
+      const batch = { review: { intent: { asked: question, doing: "Check scope.", scope_delta: "none" },
+        requests: [{ ...card, question }] } };
+      writeFileSync(path.join(o.cwd, "batch.json"), JSON.stringify(batch));
+      const staged = await run("stage", "batch.json", ...(immediate ? ["--flush"] : []));
+      const flushed = immediate ? staged : await run("flush", staged.review_id, "--intent", "batch.json");
+      assert.equal((await poll()).pending, 1);
+      const page = await fetch(flushed.url ?? (await run("page", flushed.review_id)).url);
+      const html = await page.text();
+      const submit = async (values: Record<string, string>) => {
+        const body = new URLSearchParams({ presentation: html.match(/name="presentation" value="([^"]+)"/)![1]!, ...values });
+        const saved = await fetch(page.url, { method: "POST", body,
+          headers: { Cookie: page.headers.get("set-cookie")!.split(";")[0]!, Origin: new URL(page.url).origin } });
+        assert.equal(saved.status, 200);
+      };
+      if (clarify) {
+        await submit({ clarify: "0", "clarify-note-0": "Which recipient?" });
+        assert.equal((await poll()).queued, 1);
+        assert.equal((await poll()).pending, 1);
+        await run("resume", flushed.review_id);
+      }
+      await submit({ "choice-0": clarify ? "no" : card.options[0].id, "action-0": "" });
+      if (scenario === "already read") await run("resume", flushed.review_id);
+      const delivery = await poll();
+      assert.equal(delivery.queued, scenario === "already read" ? 0 : 1);
+      assert.equal(delivery.pending, 0);
+      assert.equal(messages.length, clarify ? 3 : 1);
+      if (immediate) assert.ok(messages[0]!.includes(flushed.review_id));
+      const current = (await run("resume", flushed.review_id)).cards[0];
+      assert.equal(current.status, "answered");
+      assert.equal(current.needs_takeover, false);
+      assert.equal(current.next_action, clarify ? "continue" : "wait_and_begin");
+      assert.equal(current.clarification, undefined);
+      if (clarify) {
+        assert.equal(current.answer.value, "no");
+        assert.ok(messages.slice(1).every(m => m.includes(current.id + "@1") && !m.includes("recipient")));
+      }
+    }
+  } finally {
+    process.env = original;
+    await svc.close();
+  }
+});
 
 test("review views only enhance queued human decisions and preserve their saved choices", async () => {
   const data = mkdtempSync(path.join(tmpdir(), "utp-view-data-"));
