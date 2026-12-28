@@ -271,6 +271,29 @@ An action still goes through `utp begin` and `utp applied`.
 · [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing)
 · [Antigravity CLI sandbox](https://antigravity.google/docs/sandbox?tab=cli)
 
+### Optional automatic pickup for Codex
+
+Run `utp pickup enable` on the computer where Codex runs. Schedule
+`utp pickup run` once a minute under the same signed-in account. Enabling
+pickup alone does not install a scheduler. The command uses the desktop
+Codex executable in `~/.codex/packages/app-server-daemon/current/bin`
+and requires support for `codex queue --resume`.
+
+When a Codex thread sends a new review with `utp flush` or
+`utp stage --flush`, the client remembers the project, thread, review and
+card identifiers locally. A verified review-page or terminal answer, including
+a refusal, or a review-page clarification can start a turn in that thread.
+This uses the account's normal Codex quota. The reminder contains only
+identifiers and fixed instructions. The original thread reads the current
+decision in UTP and still has to pass the usual ownership and grant checks.
+
+`utp pickup status` shows outstanding reviews and uncertain deliveries.
+The next poll retries service outages and a missing executable. If a queue
+attempt might already have succeeded, check the thread manually. The client
+avoids resending the same card revision. A clarification keeps the watch
+open for the actual answer. `utp pickup disable` stops pickup
+and retires outstanding watches. Re-enabling starts with new reviews only.
+
 ## Platforms
 
 UTP is built command line first, so any agent that can run a shell command
