@@ -337,6 +337,7 @@ async function main(argv: string[]): Promise<number> {
   switch (verb) {
     case "pickup": {
       const r = await pickup(rest[0] ?? "status");
+      if (r.admission === "refused") return out(r, "Pickup skipped. The scheduled launcher did not grant this poll.");
       return out(r, r.enabled
         ? `Codex pickup is on. Watching ${r.pending} reviews. Queued ${r.queued}, uncertain ${r.uncertain}, unavailable ${r.unavailable}.`
         : "Codex pickup is off.");
