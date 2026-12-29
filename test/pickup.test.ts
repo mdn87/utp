@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -25,6 +25,29 @@ test("pickup is off until explicitly enabled and runs without contacting UTP whe
   assert.equal(run("run").queued, 0);
   assert.equal(run("disable").enabled, false);
   assert.equal(run("run").queued, 0);
+});
+
+test("enrolled pickup refuses a restored command before reading the inbox", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "pickup-"));
+  const cli = fileURLToPath(new URL("../src/cli/main.js", import.meta.url));
+  const run = (action: string, extra = {}) => spawnSync(process.execPath, [cli, "pickup", action, "--json"], {
+    encoding: "utf8", env: { ...process.env, UTP_HOME: home, UTP_SERVER: "", ...extra },
+    input: "", timeout: 5000,
+  });
+  assert.equal(run("enable").status, 0);
+  const mode = path.join(home, "pickup", "nectan-mode");
+  writeFileSync(mode, "shadow");
+  assert.equal(JSON.parse(run("run").stdout).enabled, true);
+  writeFileSync(mode, "enforce");
+  assert.equal(JSON.parse(run("status").stdout).enabled, true);
+  // A poll that even opens the generation marker would throw here.
+  writeFileSync(path.join(home, "pickup", "enabled"), "not a generation");
+  for (const env of [{}, { UTP_NECTAN_PIPE: "1" }]) {
+    const result = run("run", env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).admission, "refused");
+  }
+  assert.notEqual(run("status").status, 0);
 });
 
 const project = "prj-abcdef123456";

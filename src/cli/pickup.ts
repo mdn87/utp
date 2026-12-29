@@ -8,6 +8,7 @@ import path from "node:path";
 import type { ResumeCardPacket } from "../core/engine.js";
 import { EXIT, type OpResult } from "../core/types.js";
 import { call, CliError, currentSession, utpHome } from "./client.js";
+import { admitPoll, queueThroughParent } from "./poll-admission.js";
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const projectId = /^prj-[0-9a-f]{12}$/;
@@ -126,6 +127,11 @@ export const localPickup: PickupSource = {
 };
 
 export async function pickup(action: string, source = localPickup): Promise<OpResult> {
+  // Only the repeatable poll is scheduled. A restored command must stop
+  // before reading even the active inbox generation when enforcement is on.
+  const admission = action === "run" && source === localPickup ? admitPoll(root()) : undefined;
+  if (admission === "refused") return { code: EXIT.OK, admission };
+  if (admission === "granted") source = { ...localPickup, queue: queueThroughParent };
   if (action === "enable" && !active()) {
     const id = randomUUID();
     mkdirSync(path.join(root(), id), { recursive: true, mode: 0o700 });
@@ -136,7 +142,8 @@ export async function pickup(action: string, source = localPickup): Promise<OpRe
     throw new CliError(EXIT.OTHER, "Use pickup enable, disable, run or status.");
   }
   const dir = active();
-  const result = { code: EXIT.OK as number, enabled: !!dir, pending: 0, queued: 0, uncertain: 0, unavailable: 0 };
+  const result = { code: EXIT.OK as number, enabled: !!dir, pending: 0, queued: 0, uncertain: 0, unavailable: 0,
+    ...(admission ? { admission } : {}) };
   if (!dir) return result;
   const files = readdirSync(dir);
   const pending = files.filter(name => /^[a-f0-9]{64}\.pending$/.test(name));
