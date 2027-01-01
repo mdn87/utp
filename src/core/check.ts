@@ -31,13 +31,15 @@ const S34_HARD_PATTERNS: readonly RegExp[] = [
   /\b(?:run(?:ning)?|execut(?:e|ing))\s+(?:this|the|a\s+single)\s+(?:shell|bash|powershell|terminal|local)\s+command\b/i,
   /\b(?:approve|allow|grant|confirm)\b[^.?!]{0,80}\b(?:tool|command|runtime)\s+permission\b/i,
   /\b(?:tool|command|runtime)\s+permission\s+(?:prompt|request)\b/i,
-  /\b(?:sandbox|command-network|network)\s+(?:escalation|bypass|permission|override)\b/i,
+  /\b(?:sandbox|command-network)\s+(?:escalation|bypass|permission|override)\b/i,
+  /\bnetwork\s+(?:escalation|bypass|override)\b/i,
   /\b(?:escalate|bypass)\s+(?:the\s+)?(?:sandbox|command\s+sandbox|network\s+policy|tool\s+policy)\b/i,
   /\b(?:approve|allow|grant|confirm)\s+(?:the\s+)?(?:local\s+)?hook\s+trust\b/i,
-  /\b(?:may\s+i|can\s+i|allow\s+me\s+to|approve(?:\s+using)?|permit(?:\s+using)?)\s+(?:use|launch|spawn|invoke|message|delegate\s+to)\s+(?:another|a\s+second|an\s+additional|this|the)\s+(?:agent|launcher|subagent|worker|session)\b/i,
+  /\b(?:may\s+i|can\s+i|allow\s+me\s+to|approve(?:\s+using)?|permit(?:\s+using)?)\s+(?:use|launch|spawn|invoke|message|delegate\s+to)\s+(?:another|a\s+second|an\s+additional)\s+(?:agent|launcher|subagent)\b/i,
   /\b(?:launcher|subagent|local\s+agent)\s+(?:delegation|permission|approval|launch)\b/i,
-  /\bdelegate\s+(?:this\s+(?:task|step|work)\s+)?to\s+(?:a|another|the|a\s+second)\s+(?:local\s+)?(?:launcher|agent|subagent|worker)\b/i,
-  /\b(?:as\s+the\s+launcher|message\s+(?:that|this|an)\s+additional\s+agent)\b/i,
+  /\bdelegate\s+(?:this\s+(?:task|step|work)\s+)?to\s+(?:a|another|the|a\s+second)\s+(?:local\s+)?(?:launcher|agent|subagent)\b/i,
+  /\b(?:may\s+i|can\s+i|allow\s+me\s+to)\s+use\s+[^.?!]{1,40}\s+as\s+the\s+launcher\b/i,
+  /\bmessage\s+(?:that|this|an)\s+additional\s+agent\b/i,
 ];
 
 const S34_ACTION_HARD_PATTERNS: readonly RegExp[] = [
@@ -51,9 +53,11 @@ const S34_ACTION_HARD_PATTERNS: readonly RegExp[] = [
 const S34_ADVICE_PATTERN = /\b(?:run(?:ning)?|execut(?:e|ing))\s+(?:this|the|a)\s+(?:command|script)\b/i;
 
 const S35_HARD_PATTERNS: readonly RegExp[] = [
-  /\b(?:turn\s+(?:finished|complete[d]?|ended|done)|reply\s+finished|session\s+(?:heartbeat|stalled|idle|active|alive|status\s+update)|heartbeat(?:\s+(?:check|update|ping))?|progress\s+(?:heartbeat|update|tick)|status\s+heartbeat)\b/i,
-  /^(?:in\s+progress|still\s+working|working\s+on\s+it|still\s+running|session\s+stalled|turn\s+finished|reply\s+finished|heartbeat)[.!\s]*$/i,
+  /^(?:status(?:\s+update)?[:\s-]+)?(?:turn\s+(?:finished|complete[d]?|ended|done)|reply\s+finished|session\s+(?:heartbeat|stalled|idle|active|alive|status\s+update)(?:\s+(?:heartbeat|update|ping|check))?|(?:progress|status)\s+(?:heartbeat|update|tick)|heartbeat(?:\s+(?:check|update|ping))?|in\s+progress|still\s+(?:working|running)|working\s+on\s+it)(?:\s*[:\-–—.]\s*(?:heartbeat|update|ping|no\s+(?:change|progress|output)|still\s+(?:waiting|running|working)|idle|active|alive|stalled)?)?[.!\s]*$/i,
+  /\b(?:turn\s+(?:finished|complete[d]?|ended|done)|reply\s+finished|session\s+stalled\s+heartbeat|status\s+heartbeat|progress\s+heartbeat)\b/i,
 ];
+
+const S35_SUBSTANTIVE_CHANGE_CUE = /\b(?:raised|lowered|switched|changed|updated|fixed|added|removed|deployed|configured|migrated|enabled|disabled|renamed|replaced|set|moved|tuned|adjusted|timeout|interval|threshold)\b/i;
 
 const S35_CHOICE_CUE = /\?|\b(?:should|which|choose|decide|retry|abort|cancel|resume|switch|proceed|stop|continue|keep|drop|option|approach|wait)\b/i;
 const S35_ACK_ONLY_OPTION = /^(?:ok|okay|ack|acknowledge|acknowledged|noted|got\s+it|dismiss|close)$/i;
@@ -100,7 +104,11 @@ function matchesS35Status(b: Partial<RequestBody>): boolean {
   const questionHit = S35_HARD_PATTERNS.some((re) => re.test(question));
   const labelHit = labels.some((label) => S35_HARD_PATTERNS.some((re) => re.test(label)));
   if (!questionHit && !labelHit) return false;
-  if (b.kind === "notice") return true;
+  if (b.kind === "notice") {
+    // Notices about configuring heartbeat/idle/timeout behavior are legitimate informational notices.
+    if (S35_SUBSTANTIVE_CHANGE_CUE.test(question) && !S35_HARD_PATTERNS[0]!.test(question)) return false;
+    return true;
+  }
   // Stalled project or status context asking a real decision with substantive choices stays allowed.
   const hasRealChoice = S35_CHOICE_CUE.test(question) && labels.some((label) => !S35_ACK_ONLY_OPTION.test(label));
   return !hasRealChoice;

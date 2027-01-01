@@ -147,6 +147,28 @@ test("S34 accepts legitimate durable approvals and handoffs without request_inte
       level: 1,
       level_reason: "Informs the operator of a completed layout change.",
     }],
+    ["notice about session idle timeout config", {
+      kind: "notice",
+      question: "Raised the session idle timeout to 30 minutes",
+      why_now: "Idle worker connections now stay warm across short gaps.",
+      stakes: { reversibility: "easy" },
+      level: 1,
+      level_reason: "Informs the operator of a timeout configuration change.",
+    }],
+    ["notice about heartbeat check interval", {
+      kind: "notice",
+      question: "Switched the heartbeat check interval to 60s",
+      why_now: "Health polling runs half as often while keeping the same alert threshold.",
+      stakes: { reversibility: "easy" },
+      level: 1,
+      level_reason: "Informs the operator of a monitoring interval change.",
+    }],
+    ["design choose about process launcher", validChoose({
+      question: "Should we use systemd as the launcher for the exporter?",
+      why_now: "Two supervisor options have different restart guarantees.",
+    })],
+    ["staging worker fleet launch approval", durableApprove("Can I launch the worker fleet on staging?", "launch staging fleet", "staging-workers")],
+    ["firewall network permission approval", durableApprove("Approve firewall network permission for external webhook egress?", "update firewall policy", "webhook-egress", { request_intent: "external_system" })],
     ["stalled project asking a real decision", validChoose({
       question: "The migration session stalled on step 3; should we retry or switch to the fallback importer?",
       why_now: "Two recovery paths have different runtime costs.",
@@ -263,12 +285,15 @@ test("Engine enforces S34/S35 on ask, revise, and legacy queued cards in flush w
   const engine = new Engine(store, () => new Date("2026-12-30T00:00:00.000Z"));
   engine.load();
 
+  const eventsBeforeRefusals = store.all().length;
+
   // Direct ask of a runtime permission card fails through the engine with CHECK_FAILED (20).
   const asked = engine.run("ask", { body: legacyRuntimeCard, basis: {} }, actor);
   assert.equal(asked.code, EXIT.CHECK_FAILED);
   const askFailures = asked.failures as { rule: string; suggested_lane?: string }[];
   assert.equal(askFailures[0]?.rule, "S34-native-permission");
   assert.equal(askFailures[0]?.suggested_lane, "native_permission");
+  assert.equal(store.all().length, eventsBeforeRefusals, "refused ask must not append any event");
 
   // Flushing the legacy queued card refuses before delivery with CHECK_FAILED (20).
   const flushed = engine.run("flush", { review: reviewId }, actor);
@@ -276,6 +301,7 @@ test("Engine enforces S34/S35 on ask, revise, and legacy queued cards in flush w
   const flushFailures = flushed.failures as { rule: string; suggested_lane?: string }[];
   assert.equal(flushFailures[0]?.rule, "S34-native-permission");
   assert.equal(flushFailures[0]?.suggested_lane, "native_permission");
+  assert.equal(store.all().length, eventsBeforeRefusals, "refused flush must not append any event");
 
   // Existing queued card can still be cancelled or revised to a valid durable card.
   const revised = engine.run("revise", {
@@ -290,7 +316,44 @@ test("Engine enforces S34/S35 on ask, revise, and legacy queued cards in flush w
   const foreignCancel = engine.run("cancel", { id: reqId }, { machine: "test-host", session: "other-session" });
   assert.equal(foreignCancel.code, EXIT.NOT_ALLOWED);
   assert.equal(foreignCancel.rule, undefined);
+  const shownBeforeReload = engine.run("show", { id: reqId }, actor);
   store.close();
+
+  // Reopen and replay on a fresh Engine to verify projected state matches cleanly.
+  const store2 = new EventStore(dir);
+  store2.open();
+  const engine2 = new Engine(store2, () => new Date("2026-12-30T00:00:00.000Z"));
+  engine2.load();
+  assert.deepEqual(engine2.run("show", { id: reqId }, actor), shownBeforeReload);
+  store2.close();
+
+  // A previously flushed legacy runtime card still replays cleanly through load().
+  const flushedDir = mkdtempSync(path.join(tmpdir(), "utp-engine-flushed-legacy-"));
+  const flushedStore = new EventStore(flushedDir);
+  flushedStore.open();
+  flushedStore.append({
+    type: "request.asked",
+    at: askedAt,
+    actor,
+    data: { id: reqId, revision: 1, basis: {}, review_id: reviewId, owner: actor },
+    result: { code: EXIT.OK, id: reqId, revision: 1, review_id: reviewId },
+  }, { body: legacyRuntimeCard });
+  flushedStore.append({
+    type: "review.flushed",
+    at: "2026-12-29T20:01:00.000Z",
+    actor,
+    data: { review_id: reviewId, default_notices: [], view: "auto" },
+    result: { code: EXIT.OK, review_id: reviewId, items: [`${reqId}@1`], route: "review-page", view: "auto" },
+  });
+  flushedStore.close();
+  const flushedStore2 = new EventStore(flushedDir);
+  flushedStore2.open();
+  const replayed = new Engine(flushedStore2, () => new Date("2026-12-30T00:00:00.000Z"));
+  replayed.load();
+  const shownReview = replayed.run("show", { id: reviewId }, actor);
+  assert.equal(shownReview.code, EXIT.OK);
+  assert.equal((shownReview.review as { status: string }).status, "prepared");
+  flushedStore2.close();
 });
 
 test("P01 spelling table and session-keyed disable records match exact contract", () => {
@@ -347,6 +410,26 @@ test("P01 spelling table and session-keyed disable records match exact contract"
   assert.equal(checkSessionDisabled(now, { UTP_SESSION: randomUUID() }, home), undefined);
   // Expired record is ignored.
   assert.equal(checkSessionDisabled(Date.parse("2026-12-31T22:00:01.000Z"), { UTP_SESSION: sid }, home), undefined);
+
+  // BOM-prefixed record is honored on Windows.
+  writeFileSync(recFile, "\uFEFF" + JSON.stringify({
+    version: 1,
+    disabled_until: "2026-12-31T22:00:00.000Z",
+    reason: "BOM record",
+  }));
+  const bomRes = checkSessionDisabled(now, { UTP_SESSION: sid }, home);
+  assert.equal(bomRes?.code, EXIT.NOT_ALLOWED);
+  assert.equal(bomRes?.rule, "P01-session-disabled");
+  assert.equal(bomRes?.reason, "BOM record");
+
+  // Corrupt or missing disabled_until record fails closed with P01-invalid-disable-config.
+  for (const broken of ["{not-json", JSON.stringify({ version: 1, disabled_until: "not-a-date" })]) {
+    writeFileSync(recFile, broken);
+    const errRes = checkSessionDisabled(now, { UTP_SESSION: sid }, home);
+    assert.equal(errRes?.code, EXIT.NOT_ALLOWED);
+    assert.equal(errRes?.rule, "P01-invalid-disable-config");
+    assert.equal(errRes?.suggested_lane, "session_chat");
+  }
 });
 
 test("CLI P01 guards write verbs before I/O, allows reads/completion, and stops child flush of parent stage", async () => {
@@ -394,7 +477,7 @@ test("CLI P01 guards write verbs before I/O, allows reads/completion, and stops 
     assert.equal(shown.code, 0, shown.stderr + shown.stdout);
     assert.equal(JSON.parse(shown.stdout).review.status, "open");
 
-    // All 6 write verbs refused before any I/O (even with nonexistent file paths!).
+    // All 6 guarded write verbs (7 invocations including stage --flush) refused before I/O.
     const writeCalls = [
       ["ask", "nonexistent.json", "--json"],
       ["decide", "nonexistent.json", "--json"],
@@ -412,6 +495,41 @@ test("CLI P01 guards write verbs before I/O, allows reads/completion, and stops 
       assert.equal(parsed.suggested_lane, "session_chat");
     }
 
+    // Closeout under UTP_DISABLED=1 keeps parent queued notices undelivered.
+    const noticePath = path.join(cwd, "notice.json");
+    writeFileSync(noticePath, JSON.stringify({
+      kind: "notice",
+      question: "Switched the export layout to keep wide columns aligned",
+      why_now: "Downstream scripts see the aligned column widths.",
+      stakes: { reversibility: "easy" },
+      level: 1,
+      level_reason: "Informational layout notice.",
+    }));
+    assert.equal((await utp(["ask", noticePath, "--json"], { cwd, home, env: baseEnv })).code, 0);
+    const closeoutPath = path.join(cwd, "closeout.json");
+    writeFileSync(closeoutPath, JSON.stringify({
+      goals: [{ id: "g1", goal: "Checked output.", coverage: "covered", evidence: EVIDENCE }],
+    }));
+    const coRes = await utp(["closeout", closeoutPath, "--json"], { cwd, home, env: childEnv });
+    assert.equal(coRes.code, 0, coRes.stderr + coRes.stdout);
+    const coJson = JSON.parse(coRes.stdout);
+    assert.equal(coJson.notices_kept_by_opt_out, true);
+    const statusAfterCloseout = JSON.parse((await utp(["status", "--json"], { cwd, home, env: childEnv })).stdout);
+    assert.ok(statusAfterCloseout.requests.some((r: { kind: string; status: string }) => r.kind === "notice" && r.status === "queued"));
+
+    // Ask with durable request_intent returns downgrade advice in JSON output.
+    const intentCardPath = path.join(cwd, "intent-card.json");
+    writeFileSync(intentCardPath, JSON.stringify(durableApprove(
+      "Approve running this shell command for the production deployment?",
+      "run shell command",
+      "production-cluster",
+      { request_intent: "deployment" },
+    )));
+    const intentAsk = await utp(["ask", intentCardPath, "--json"], { cwd, home, env: baseEnv });
+    assert.equal(intentAsk.code, 0, intentAsk.stderr + intentAsk.stdout);
+    const intentAskJson = JSON.parse(intentAsk.stdout);
+    assert.ok(Array.isArray(intentAskJson.advice) && intentAskJson.advice.some((a: { rule: string }) => a.rule === "S34-native-permission"));
+
     // Allowed verbs stay available under UTP_DISABLED=1.
     for (const args of [
       ["new", "choose"],
@@ -427,7 +545,8 @@ test("CLI P01 guards write verbs before I/O, allows reads/completion, and stops 
       assert.equal(r.code, 0, `expected exit 0 for allowed verb ${args.join(" ")}, got ${r.code}: ${r.stdout} ${r.stderr}`);
     }
 
-    // Stage preflights the whole batch before the first write (card 1 valid, card 2 S34 -> zero cards created).
+    // Stage preflights the whole batch before the first write (card 1 valid, card 2 S34 -> request count unchanged).
+    const beforeBadStage = JSON.parse((await utp(["status", "--json"], { cwd, home, env: baseEnv })).stdout);
     const badBatchPath = path.join(cwd, "bad-batch.json");
     writeFileSync(badBatchPath, JSON.stringify({
       review: {
@@ -443,7 +562,7 @@ test("CLI P01 guards write verbs before I/O, allows reads/completion, and stops 
     const badStageJson = JSON.parse(badStage.stdout);
     assert.ok(badStageJson.failures.some((f: { rule: string }) => f.rule === "S34-native-permission"));
     const afterBadStage = JSON.parse((await utp(["status", "--json"], { cwd, home, env: baseEnv })).stdout);
-    assert.equal(afterBadStage.requests.length, 0, "first valid card must not be written when card 2 fails preflight");
+    assert.equal(afterBadStage.requests.length, beforeBadStage.requests.length, "first valid card must not be written when card 2 fails preflight");
   } finally {
     await svc.close();
   }

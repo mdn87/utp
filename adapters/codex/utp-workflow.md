@@ -55,13 +55,19 @@ Keep each request in its own lane:
   `notice`, `clarify`, or `choose` card for a finished turn, heartbeat, or
   progress stall when no human decision is being asked. Keep ordinary status
   updates in session chat.
-- **Session opt-out (`P01-session-disabled`)**: When `UTP_DISABLED=1` or an
-  active session disable record is set (for example after an explicit
-  "in session only" or "no UTP" instruction), UTP refuses `ask`, `decide`,
-  `stage`, `flush`, `revise`, and `follow-up` with exit `19` and
-  `suggested_lane: "session_chat"`. Read and grant-completion commands stay
-  available. An opt-out never substitutes chat for a required verified grant:
-  an action that needs a verified grant waits.
+- **Session opt-out (`P01-session-disabled` / `P01-invalid-disable-config`)**:
+  `UTP_DISABLED` is off when unset, empty, or `"0"`, and on only for the exact
+  value `"1"`; any other value fails closed on write verbs with
+  `P01-invalid-disable-config` so a misspelt opt-out cannot silently open cards.
+  Host session hooks may also write an expiring session-keyed disable record
+  under `UTP_HOME/disabled-sessions/` after an explicit "in session only" or
+  "no UTP" instruction (ignored when `UTP_SESSION` is unresolved `"default"`,
+  and fail-closed with `P01-invalid-disable-config` if corrupt). When active,
+  UTP refuses `ask`, `decide`, `stage`, `flush`, `revise`, and `follow-up` with
+  exit `19` and `suggested_lane: "session_chat"`, and `closeout` keeps queued
+  notices undelivered. Read and grant-completion commands stay available. An
+  opt-out never substitutes chat for a required verified grant: an action that
+  needs a verified grant waits.
 
 Before drafting a card, read the project's reviewer-selected decisions with
 `utp pins --json`. If a pin has `stale: true`, check its revision and the
@@ -443,8 +449,8 @@ utp applied <grant-id> --evidence evidence.json
 | `16` | Person answered first | Run `utp wait <request-id>` and follow the person's answer instead of the default. |
 | `17` | Revoked | The grant or decision was revoked, superseded, or reversed. Do not act; inspect `utp show` or `utp wait`. |
 | `18` | Provenance required | Keep the request ID and revision. Use the supplied protected inbox, `utp page <review-id>`, or `utp review <review-id>` for a verified answer. |
-| `19` | Not allowed now | Wrong state or order (for example `applied` before `begin`). Check `utp show` and fix the step order. |
-| `20` | Check failed | Fix the reported schema/lint issues or add an explicit waiver with a plain reason. |
+| `19` | Not allowed now | If `rule` is `P01-session-disabled` or `P01-invalid-disable-config`, stop opening cards, follow `suggested_lane` (`session_chat`), and let actions requiring a verified grant wait (fix a misspelt `UTP_DISABLED` value before re-enabling). Otherwise wrong state or order (for example `applied` before `begin`); check `utp show` and fix the step order. |
+| `20` | Check failed | For `S34-native-permission` or `S35-session-status`, do not add a waiver (non-waivable): follow `suggested_lane` (`native_permission` or `session_chat`), or declare a durable `request_intent` on `S34` when genuinely asking for a durable approval. For other failures, fix the reported schema/lint issues or add an explicit waiver with a plain reason. |
 | `21` | Clarification requested | Read `clarification.note`, explain clearly, and call `utp revise <request-id> <file>`. |
 | `30` | Store busy | Retry the same command with the same `--op-id`. |
 | `31` | Lease epoch outdated | Another session took over the request. Stop acting on old grants and check `utp status`. |

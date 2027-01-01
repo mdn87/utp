@@ -92,9 +92,22 @@ export function checkSessionDisabled(
   const recordPath = sessionDisableFile(session, home);
   if (!existsSync(recordPath)) return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    const rawText = readFileSync(recordPath, "utf8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("not an object");
+    }
     const until = typeof parsed.disabled_until === "string" ? Date.parse(parsed.disabled_until) : NaN;
-    if (!Number.isFinite(until) || until <= nowMs) return undefined;
+    if (!Number.isFinite(until)) {
+      return {
+        code: EXIT.NOT_ALLOWED,
+        rule: "P01-invalid-disable-config",
+        suggested_lane: "session_chat",
+        source: "session_record",
+        message: "The session disable record is missing a valid disabled_until timestamp; refusing this write operation so a corrupt opt-out cannot open UTP cards silently.",
+      };
+    }
+    if (until <= nowMs) return undefined;
     const reason = sanitizeDisableReason(parsed.reason);
     return {
       code: EXIT.NOT_ALLOWED,
@@ -108,7 +121,13 @@ export function checkSessionDisabled(
         : "UTP card creation is paused for this session. Keep the response in session (suggested_lane: session_chat); actions requiring a verified grant must still wait.",
     };
   } catch {
-    return undefined;
+    return {
+      code: EXIT.NOT_ALLOWED,
+      rule: "P01-invalid-disable-config",
+      suggested_lane: "session_chat",
+      source: "session_record",
+      message: "The session disable record could not be parsed; refusing this write operation so a corrupt opt-out cannot open UTP cards silently.",
+    };
   }
 }
 
