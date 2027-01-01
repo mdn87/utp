@@ -10,7 +10,7 @@ import { formatGallery } from "../server/artifact-html.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { checkDocument, checkRequest, intentFailure, reviewRequestsHash, validReviewIntent } from "../core/check.js";
+import { checkDocument, checkDocumentAdvice, checkRequest, intentFailure, reviewRequestsHash, validReviewIntent } from "../core/check.js";
 import { transcriptRoots } from "../server/transcripts.js";
 import { DIALOG_PLATFORMS, mapDialogResponse, projectReviewToDialog, type DialogCardBinding, type DialogPlatform, type NativeDialogResponse } from "../core/native-dialog.js";
 import { pinRevisitTarget } from "../core/revisit.js";
@@ -23,7 +23,7 @@ import { EXIT, type Grant, type OpResult, type RequestBody } from "../core/types
 import { previousDecision, type HistoryReview } from "../core/review-history.js";
 import { DEFAULT_PORT, startServer } from "../server/http.js";
 import { createToken } from "../server/tokens.js";
-import { call, CliError, currentSession, readConfig, utpHome, writeConfig } from "./client.js";
+import { call, checkSessionDisabled, CliError, currentSession, readConfig, utpHome, writeConfig } from "./client.js";
 import { closeout } from "./closeout.js";
 import { closeoutHook } from "./closeout-hook.js";
 import { pickup, pickedUp, watchFlush } from "./pickup.js";
@@ -306,6 +306,8 @@ const SESSION_VERBS = new Set([
   "takeover", "revise", "cancel", "reverse",
 ]);
 
+const WRITE_DISABLED_VERBS = new Set(["ask", "decide", "stage", "flush", "revise", "follow-up"]);
+
 function warnMissingSession(verb: string): void {
   if (!SESSION_VERBS.has(verb)) return;
   if (currentSession().trim() !== "default") return;
@@ -322,12 +324,16 @@ async function main(argv: string[]): Promise<number> {
     process.stdout.write(HELP);
     return verb || flags.help ? EXIT.OK : EXIT.OTHER;
   }
-  warnMissingSession(verb);
-  const opId = flags["op-id"];
   const out = (r: OpResult, human?: string): number => {
     process.stdout.write(`${flags.json ? JSON.stringify(r, null, 2) : (human ?? resultText(r))}\n`);
     return r.code;
   };
+  if (WRITE_DISABLED_VERBS.has(verb)) {
+    const disabled = checkSessionDisabled();
+    if (disabled) return out(disabled);
+  }
+  warnMissingSession(verb);
+  const opId = flags["op-id"];
   const dataDir = flags.data ?? process.env.UTP_DATA ?? path.join(utpHome(), "data");
   const delivering = verb === "flush" || (verb === "stage" && flags.flush === true);
   if (flags.view !== undefined && !delivering) throw new CliError(EXIT.CHECK_FAILED, "Set --view on flush or stage --flush.");
@@ -467,11 +473,15 @@ async function main(argv: string[]): Promise<number> {
       const body = readJson(rest[0], "request");
       const failures = checkDocument(body);
       if (failures.length) return out({ code: EXIT.CHECK_FAILED, failures });
+      const advice = checkDocumentAdvice(body);
       const batch = !Object.hasOwn(body, "kind") ? body.review as { requests: RequestBody[] } | undefined : undefined;
       const cards = batch?.requests ?? [body as unknown as RequestBody];
       const waivers = cards.flatMap((card, i) => (card.waivers ?? []).map(w => batch ? { request: i + 1, ...w } : w));
-      const notes = cards.flatMap((card, i) => waiverNotes(card).map(note => batch ? `Request ${i + 1}. ${note}` : note));
-      return out({ code: EXIT.OK, failures, ...(waivers.length ? { waivers } : {}) },
+      const notes = [
+        ...cards.flatMap((card, i) => waiverNotes(card).map(note => batch ? `Request ${i + 1}. ${note}` : note)),
+        ...advice.map((a) => `Advice (${a.rule}, suggested_lane: ${a.suggested_lane}): ${a.message}`),
+      ];
+      return out({ code: EXIT.OK, failures, ...(waivers.length ? { waivers } : {}), ...(advice.length ? { advice } : {}) },
         notes.length ? notes.join("\n") : "No problems found.");
     }
     case "consider":
@@ -561,10 +571,10 @@ async function main(argv: string[]): Promise<number> {
             ...(batchIntent.shared_evidence ? { evidence: batchIntent.shared_evidence } : {}) }
         : undefined;
       const queued: { id: string; revision: number; review_id: string }[] = [];
-      for (const [index, body] of batch.requests.entries()) {
-        const basis = fingerprints(root, body.basis?.files ?? []);
+      const prepared = batch.requests.map((body) => ({ body, basis: fingerprints(root, body.basis?.files ?? []) }));
+      for (const [index, entry] of prepared.entries()) {
         const cardOp = opId ? `${opId}:card-${index + 1}` : undefined;
-        const r = await call("ask", { body, basis, ...(shared ? { shared } : {}) }, { project, opId: cardOp });
+        const r = await call("ask", { body: entry.body, basis: entry.basis, ...(shared ? { shared } : {}) }, { project, opId: cardOp });
         if (r.code !== EXIT.OK) return out(r);
         queued.push({ id: String(r.id), revision: Number(r.revision), review_id: String(r.review_id) });
       }

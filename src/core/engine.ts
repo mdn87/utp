@@ -17,7 +17,7 @@ import { hasAttachment, needsEvidencePage } from "./attachment.js";
 import { comparePermissions, isViewMode, openArtifact, type ViewMode } from "./review-artifact.js";
 import { BALLOT_OPTIONS, isSealedBallot, normalizeBlind, publicJudgment, revealJudgment } from "./blind.js";
 import { interpretChat, laterCorrection, withinListedScope, type ChatTurn } from "./conversation.js";
-import { checkRequest, intentFailure, reviewRequestsHash, validReviewIntent, validTaskTitle } from "./check.js";
+import { checkLaneRules, checkRequest, intentFailure, reviewRequestsHash, validReviewIntent, validTaskTitle } from "./check.js";
 import { computeRevisionDiff } from "./diff.js";
 import { pinVersion, type DecisionPin, type SavedPin } from "./decision-pins.js";
 import type { SharedContext } from "./quality.js";
@@ -284,6 +284,7 @@ function contentKey(body: RequestBody, basis: Basis): string {
     previews: Array.isArray(body.previews) ? body.previews.map(sorted) : [],
     evidence: body.evidence?.map(sorted) ?? [],
     ...(body.artifact ? { artifact: sorted(body.artifact) } : {}),
+    ...(body.request_intent ? { request_intent: body.request_intent } : {}),
     glossary: sorted(body.glossary),
     recommendation: sorted(body.recommendation),
     waivers: body.waivers?.map(sorted) ?? [],
@@ -963,6 +964,12 @@ export class Engine {
       if (delivery.intent) return { code: EXIT.NOT_ALLOWED, message: "Queue the cards before attaching their review context." };
       return { code: EXIT.OK, review_id: null, items: [], message: "nothing is queued" };
     }
+    const laneFailures = items.flatMap((k) => {
+      const card = this.revs.get(k);
+      if (!card) return [];
+      return checkLaneRules(card.body).map((failure) => ({ ...failure, message: `${card.id}@${card.revision}: ${failure.message}` }));
+    });
+    if (laneFailures.length) return { code: EXIT.CHECK_FAILED, failures: laneFailures };
     const questions = items.filter((k) => this.revs.get(k)?.body.kind !== "notice").length;
     const needsVerified = items.some((k) => {
       const body = this.revs.get(k)?.body;

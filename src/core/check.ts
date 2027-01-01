@@ -3,13 +3,192 @@
 import { createHash } from "node:crypto";
 import { exposesBlindIdentity, normalizeBlind } from "./blind.js";
 import { validArtifact } from "./review-artifact.js";
-import { KINDS, REVISIT_OUTCOMES, type RequestBody, type ReviewIntent } from "./types.js";
+import {
+  DURABLE_INTENTS, KINDS, REQUEST_INTENTS, REVISIT_OUTCOMES, RUNTIME_INTENTS,
+  type DurableIntent, type RequestBody, type ReviewIntent, type RuntimeIntent, type SuggestedLane,
+} from "./types.js";
 import { hasDatedEvidence, QUALITY_RULES, qualityWarnings, type SharedContext } from "./quality.js";
 
 export interface CheckFailure {
   rule: string;
   message: string;
   waivable: boolean;
+  suggested_lane?: SuggestedLane;
+}
+
+export interface LaneAdvice {
+  rule: string;
+  message: string;
+  suggested_lane: SuggestedLane;
+}
+
+const DURABLE_INTENT_SET = new Set<string>(DURABLE_INTENTS);
+const RUNTIME_INTENT_SET = new Set<string>(RUNTIME_INTENTS);
+const S35_KINDS = new Set<string>(["notice", "clarify", "choose"]);
+
+const S34_HARD_PATTERNS: readonly RegExp[] = [
+  /\b(?:allow|approve|permit|grant(?:\s+permission\s+to)?)\s+(?:this\s+|the\s+|a\s+)?(?:shell\s+command|command\s+execution|tool\s+call|tool\s+invocation|tool\s+execution|local\s+command|bash\s+command|powershell\s+command|terminal\s+command)\b/i,
+  /\b(?:run(?:ning)?|execut(?:e|ing))\s+(?:this|the|a\s+single)\s+(?:shell|bash|powershell|terminal|local)\s+command\b/i,
+  /\b(?:approve|allow|grant|confirm)\b[^.?!]{0,80}\b(?:tool|command|runtime)\s+permission\b/i,
+  /\b(?:tool|command|runtime)\s+permission\s+(?:prompt|request)\b/i,
+  /\b(?:sandbox|command-network|network)\s+(?:escalation|bypass|permission|override)\b/i,
+  /\b(?:escalate|bypass)\s+(?:the\s+)?(?:sandbox|command\s+sandbox|network\s+policy|tool\s+policy)\b/i,
+  /\b(?:approve|allow|grant|confirm)\s+(?:the\s+)?(?:local\s+)?hook\s+trust\b/i,
+  /\b(?:may\s+i|can\s+i|allow\s+me\s+to|approve(?:\s+using)?|permit(?:\s+using)?)\s+(?:use|launch|spawn|invoke|message|delegate\s+to)\s+(?:another|a\s+second|an\s+additional|this|the)\s+(?:agent|launcher|subagent|worker|session)\b/i,
+  /\b(?:launcher|subagent|local\s+agent)\s+(?:delegation|permission|approval|launch)\b/i,
+  /\bdelegate\s+(?:this\s+(?:task|step|work)\s+)?to\s+(?:a|another|the|a\s+second)\s+(?:local\s+)?(?:launcher|agent|subagent|worker)\b/i,
+  /\b(?:as\s+the\s+launcher|message\s+(?:that|this|an)\s+additional\s+agent)\b/i,
+];
+
+const S34_ACTION_HARD_PATTERNS: readonly RegExp[] = [
+  /^(?:run|execute|allow|approve)\s+(?:a\s+|this\s+|the\s+)?(?:shell|bash|powershell|terminal|local)\s+command$/i,
+  /^(?:allow|approve|run|invoke)\s+(?:a\s+|this\s+|the\s+)?tool(?:\s+call|\s+invocation)?$/i,
+  /^(?:sandbox|network|command-network)\s+(?:escalation|bypass|override)$/i,
+  /^(?:launcher|subagent|local\s+agent)\s+(?:delegation|launch)$/i,
+  /^delegate\s+to\s+(?:launcher|agent|subagent|worker)$/i,
+];
+
+const S34_ADVICE_PATTERN = /\b(?:run(?:ning)?|execut(?:e|ing))\s+(?:this|the|a)\s+(?:command|script)\b/i;
+
+const S35_HARD_PATTERNS: readonly RegExp[] = [
+  /\b(?:turn\s+(?:finished|complete[d]?|ended|done)|reply\s+finished|session\s+(?:heartbeat|stalled|idle|active|alive|status\s+update)|heartbeat(?:\s+(?:check|update|ping))?|progress\s+(?:heartbeat|update|tick)|status\s+heartbeat)\b/i,
+  /^(?:in\s+progress|still\s+working|working\s+on\s+it|still\s+running|session\s+stalled|turn\s+finished|reply\s+finished|heartbeat)[.!\s]*$/i,
+];
+
+const S35_CHOICE_CUE = /\?|\b(?:should|which|choose|decide|retry|abort|cancel|resume|switch|proceed|stop|continue|keep|drop|option|approach|wait)\b/i;
+const S35_ACK_ONLY_OPTION = /^(?:ok|okay|ack|acknowledge|acknowledged|noted|got\s+it|dismiss|close)$/i;
+
+const S34_MESSAGE =
+  "This looks like a native runtime permission (tool call, shell command, sandbox escalation, or launcher delegation). "
+  + "Use your agent runtime's native permission prompt instead (suggested_lane: native_permission). "
+  + `If this is genuinely a durable operator approval, set request_intent to one of: ${DURABLE_INTENTS.join(", ")}.`;
+
+const S35_MESSAGE =
+  "Pure session status, turn-finished, heartbeat, or stall updates belong in session status or chat rather than a UTP card (suggested_lane: session_chat). "
+  + "Open a UTP card only when a person needs to make a decision, review a consequential change, or act on an unresolved choice.";
+
+function frozenLaneTexts(b: Partial<RequestBody>): { question: string; labels: string[]; actions: string[] } {
+  const question = typeof b.question === "string" ? b.question.trim() : "";
+  const options = Array.isArray(b.options) ? b.options : [];
+  const labels: string[] = [];
+  const actions: string[] = [];
+  for (const opt of options) {
+    if (opt && typeof opt === "object") {
+      if (typeof opt.label === "string" && opt.label.trim()) labels.push(opt.label.trim());
+      if (opt.authorization && typeof opt.authorization === "object" && typeof opt.authorization.action === "string" && opt.authorization.action.trim()) {
+        actions.push(opt.authorization.action.trim());
+      }
+    }
+  }
+  return { question, labels, actions };
+}
+
+function matchesS34Phrase(b: Partial<RequestBody>): boolean {
+  const { question, labels, actions } = frozenLaneTexts(b);
+  const prose = b.kind === "handoff" ? [...labels] : [question, ...labels];
+  if (prose.some((text) => text && S34_HARD_PATTERNS.some((re) => re.test(text)))) return true;
+  if (actions.some((action) => S34_HARD_PATTERNS.some((re) => re.test(action)) || S34_ACTION_HARD_PATTERNS.some((re) => re.test(action)))) {
+    return true;
+  }
+  return false;
+}
+
+function matchesS35Status(b: Partial<RequestBody>): boolean {
+  if (!S35_KINDS.has(b.kind as string)) return false;
+  const { question, labels } = frozenLaneTexts(b);
+  if (!question) return false;
+  const questionHit = S35_HARD_PATTERNS.some((re) => re.test(question));
+  const labelHit = labels.some((label) => S35_HARD_PATTERNS.some((re) => re.test(label)));
+  if (!questionHit && !labelHit) return false;
+  if (b.kind === "notice") return true;
+  // Stalled project or status context asking a real decision with substantive choices stays allowed.
+  const hasRealChoice = S35_CHOICE_CUE.test(question) && labels.some((label) => !S35_ACK_ONLY_OPTION.test(label));
+  return !hasRealChoice;
+}
+
+/** Lane-boundary intake rules shared by checkRequest and Engine.flush (for legacy queued cards). */
+export function checkLaneRules(body: unknown): CheckFailure[] {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return [];
+  const b = body as Partial<RequestBody>;
+  const out: CheckFailure[] = [];
+  if (b.request_intent !== undefined) {
+    if (typeof b.request_intent !== "string" || !REQUEST_INTENTS.includes(b.request_intent as never)) {
+      out.push({
+        rule: "S26-fields",
+        waivable: false,
+        message: `request_intent must be one of: ${REQUEST_INTENTS.join(", ")}.`,
+      });
+    } else if (RUNTIME_INTENT_SET.has(b.request_intent)) {
+      out.push({
+        rule: "S34-native-permission",
+        waivable: false,
+        suggested_lane: "native_permission",
+        message: S34_MESSAGE,
+      });
+    }
+  }
+  const hasDurableIntent = typeof b.request_intent === "string" && DURABLE_INTENT_SET.has(b.request_intent);
+  if (!out.some((f) => f.rule === "S34-native-permission") && !hasDurableIntent && matchesS34Phrase(b)) {
+    out.push({
+      rule: "S34-native-permission",
+      waivable: false,
+      suggested_lane: "native_permission",
+      message: S34_MESSAGE,
+    });
+  }
+  if (matchesS35Status(b)) {
+    out.push({
+      rule: "S35-session-status",
+      waivable: false,
+      suggested_lane: "session_chat",
+      message: S35_MESSAGE,
+    });
+  }
+  return out;
+}
+
+/** Non-blocking lane guidance for ambiguous wording or durable-intent phrase downgrades. */
+export function laneAdvice(body: unknown): LaneAdvice[] {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return [];
+  const b = body as Partial<RequestBody>;
+  const advice: LaneAdvice[] = [];
+  const hasDurableIntent = typeof b.request_intent === "string" && DURABLE_INTENT_SET.has(b.request_intent);
+  if (hasDurableIntent && matchesS34Phrase(b)) {
+    advice.push({
+      rule: "S34-native-permission",
+      suggested_lane: "native_permission",
+      message: `Card wording resembles a runtime permission, downgraded to advice because request_intent is "${b.request_intent as DurableIntent}". Confirm this really requires a durable operator decision rather than a native permission prompt.`,
+    });
+  } else if (!hasDurableIntent && !matchesS34Phrase(b) && b.kind !== "handoff") {
+    const { question, actions } = frozenLaneTexts(b);
+    if ((question && S34_ADVICE_PATTERN.test(question)) || actions.some((a) => S34_ADVICE_PATTERN.test(a))) {
+      advice.push({
+        rule: "A34-lane-advice",
+        suggested_lane: "native_permission",
+        message: "Wording mentions running a command or script; if this is only a local runtime permission, use your native permission prompt instead of UTP.",
+      });
+    }
+  }
+  if (S35_KINDS.has(b.kind as string) && b.kind !== "notice" && !matchesS35Status(b)) {
+    const { question } = frozenLaneTexts(b);
+    if (question && S35_HARD_PATTERNS.some((re) => re.test(question))) {
+      advice.push({
+        rule: "A35-lane-advice",
+        suggested_lane: "session_chat",
+        message: "Card mentions session status alongside a choice; keep pure status updates in session chat and use UTP only for the operator decision.",
+      });
+    }
+  }
+  return advice;
+}
+
+export function checkDocumentAdvice(input: Record<string, unknown>): LaneAdvice[] {
+  if (!Object.hasOwn(input, "review") || Object.hasOwn(input, "kind")) return laneAdvice(input);
+  const review = input.review as { requests?: unknown[] } | null;
+  if (!Array.isArray(review?.requests)) return [];
+  return review.requests.flatMap((card, index) =>
+    laneAdvice(card).map((item) => ({ ...item, message: `Request ${index + 1}. ${item.message}` })),
+  );
 }
 
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
@@ -218,6 +397,7 @@ export function checkRequest(body: unknown, shared?: SharedContext): CheckFailur
       } else waived.add(w.rule);
     }
   }
+  for (const laneFailure of checkLaneRules(b)) out.push(laneFailure);
   if (out.length) return out;
   const warnings = qualityWarnings(b as RequestBody, shared);
   for (const rule of waived) {

@@ -2,6 +2,7 @@
 // $UTP_HOME/config.json) and one call per operation. Every failure to reach
 // the service becomes exit code 32 with the likely causes.
 
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -39,13 +40,76 @@ export function utpHome(): string {
   return process.env.UTP_HOME || path.join(os.homedir(), ".utp");
 }
 
-export function currentSession(): string {
-  const { UTP_SESSION, CODEX_THREAD_ID, ANTIGRAVITY_CONVERSATION_ID } = process.env;
-  if (UTP_SESSION?.trim()) return UTP_SESSION;
+export function currentSession(env: NodeJS.ProcessEnv = process.env): string {
+  const { UTP_SESSION, CODEX_THREAD_ID, ANTIGRAVITY_CONVERSATION_ID } = env;
+  if (UTP_SESSION?.trim()) return UTP_SESSION.trim();
   // A nested agent can inherit the launcher's ID alongside its own.
   if (CODEX_THREAD_ID && ANTIGRAVITY_CONVERSATION_ID && CODEX_THREAD_ID !== ANTIGRAVITY_CONVERSATION_ID) return "default";
   const native = CODEX_THREAD_ID || ANTIGRAVITY_CONVERSATION_ID;
   return native && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(native) ? native : "default";
+}
+
+function sanitizeDisableReason(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  return cleaned ? cleaned.slice(0, 200) : undefined;
+}
+
+export function sessionDisableFile(session: string, home = utpHome()): string {
+  const digest = createHash("sha256").update(`utp-session-disable-v1:${session}`).digest("hex");
+  return path.join(home, "disabled-sessions", `${digest}.json`);
+}
+
+export function checkSessionDisabled(
+  nowMs = Date.now(),
+  env: NodeJS.ProcessEnv = process.env,
+  home = utpHome(),
+): OpResult | undefined {
+  const raw = env.UTP_DISABLED;
+  if (raw !== undefined && raw !== "" && raw !== "0") {
+    if (raw === "1") {
+      const reason = sanitizeDisableReason(env.UTP_DISABLE_REASON);
+      return {
+        code: EXIT.NOT_ALLOWED,
+        rule: "P01-session-disabled",
+        suggested_lane: "session_chat",
+        source: "env",
+        ...(reason ? { reason } : {}),
+        message: reason
+          ? `UTP card creation is disabled for this session (${reason}). Keep the response in session (suggested_lane: session_chat); actions requiring a verified grant must still wait.`
+          : "UTP card creation is disabled for this session (UTP_DISABLED=1). Keep the response in session (suggested_lane: session_chat); actions requiring a verified grant must still wait.",
+      };
+    }
+    return {
+      code: EXIT.NOT_ALLOWED,
+      rule: "P01-invalid-disable-config",
+      suggested_lane: "session_chat",
+      message: "UTP_DISABLED must be unset, empty, 0, or 1; refusing this write operation so a misspelt opt-out cannot open UTP cards silently.",
+    };
+  }
+  const session = currentSession(env);
+  if (session === "default") return undefined;
+  const recordPath = sessionDisableFile(session, home);
+  if (!existsSync(recordPath)) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    const until = typeof parsed.disabled_until === "string" ? Date.parse(parsed.disabled_until) : NaN;
+    if (!Number.isFinite(until) || until <= nowMs) return undefined;
+    const reason = sanitizeDisableReason(parsed.reason);
+    return {
+      code: EXIT.NOT_ALLOWED,
+      rule: "P01-session-disabled",
+      suggested_lane: "session_chat",
+      source: "session_record",
+      disabled_until: parsed.disabled_until,
+      ...(reason ? { reason } : {}),
+      message: reason
+        ? `UTP card creation is paused for this session (${reason}). Keep the response in session (suggested_lane: session_chat); actions requiring a verified grant must still wait.`
+        : "UTP card creation is paused for this session. Keep the response in session (suggested_lane: session_chat); actions requiring a verified grant must still wait.",
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export function readConfig(): ClientConfig {

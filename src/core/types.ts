@@ -6,6 +6,26 @@ import type { ReviewArtifact } from "./review-artifact.js";
 export const KINDS = ["choose", "approve", "handoff", "clarify", "accept", "assumptions", "notice", "judge", "revisit"] as const;
 export type Kind = (typeof KINDS)[number];
 
+export const DURABLE_INTENTS = [
+  "deployment",
+  "destructive",
+  "credentials",
+  "external_system",
+  "schedule_install",
+  "project_policy",
+] as const;
+export const RUNTIME_INTENTS = [
+  "runtime_tool_call",
+  "shell_command",
+  "sandbox_escalation",
+  "launcher_delegation",
+] as const;
+export const REQUEST_INTENTS = [...DURABLE_INTENTS, ...RUNTIME_INTENTS] as const;
+export type DurableIntent = (typeof DURABLE_INTENTS)[number];
+export type RuntimeIntent = (typeof RUNTIME_INTENTS)[number];
+export type RequestIntent = (typeof REQUEST_INTENTS)[number];
+export type SuggestedLane = "native_permission" | "session_chat" | "utp";
+
 /** The three answers a revisit card offers, which are also its option ids. */
 export const REVISIT_OUTCOMES = ["keep", "amend", "reverse"] as const;
 export type RevisitOutcome = (typeof REVISIT_OUTCOMES)[number];
@@ -112,6 +132,8 @@ export interface RequestBody {
   artifact?: ReviewArtifact;
   /** Optional author-supplied label used by other cards in a review draft. */
   id?: string;
+  /** Optional request-level scope declaration; informational only and never grants authority. */
+  request_intent?: RequestIntent;
   kind: Kind;
   category?: string;
   question: string;

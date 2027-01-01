@@ -39,6 +39,30 @@ history. If it lists several, identify the intended project before linking.
   level 3). Wait for an explicit, verified answer before acting. Never guess,
   downgrade a level-3 action to level 2, or act on an unverified reply.
 
+### When not to use UTP
+
+Keep each request in its own lane:
+
+- **Native runtime permissions (`S34-native-permission`)**: Do not open a UTP
+  card to approve a single shell command, tool call, sandbox or network
+  escalation, local hook trust, or delegation to another local launcher or
+  agent. Use the runtime's own permission prompt. If a card genuinely asks for
+  a durable operator decision (such as `deployment`, `destructive`,
+  `credentials`, `external_system`, `schedule_install`, or `project_policy`),
+  you may declare `request_intent` on the request; the declaration is shown on
+  the card and never grants authority by itself.
+- **Session status and routine progress (`S35-session-status`)**: Do not open a
+  `notice`, `clarify`, or `choose` card for a finished turn, heartbeat, or
+  progress stall when no human decision is being asked. Keep ordinary status
+  updates in session chat.
+- **Session opt-out (`P01-session-disabled`)**: When `UTP_DISABLED=1` or an
+  active session disable record is set (for example after an explicit
+  "in session only" or "no UTP" instruction), UTP refuses `ask`, `decide`,
+  `stage`, `flush`, `revise`, and `follow-up` with exit `19` and
+  `suggested_lane: "session_chat"`. Read and grant-completion commands stay
+  available. An opt-out never substitutes chat for a required verified grant:
+  an action that needs a verified grant waits.
+
 Before drafting a card, read the project's reviewer-selected decisions with
 `utp pins --json`. If a pin has `stale: true`, check its revision and the
 listed reasons. Execution still requires the usual grant.

@@ -215,6 +215,9 @@ export function cardMarkdown(v: RequestView, mark?: string, review?: ReviewView)
     const defName = defLabel ? `${defLabel} (${b.default.option})` : b.default.option;
     out.push(`If you don't answer: **${defName}**. ${b.default.consequence}`, "");
   }
+  if (b.request_intent) {
+    out.push(`Declared durable scope: **${b.request_intent.replaceAll("_", " ")}** (author declaration only; does not grant authority).`, "");
+  }
   if (b.notes) out.push(b.notes, "");
   if (b.narrowing_reason) out.push("Why the action cannot be split: " + b.narrowing_reason, "");
   for (const note of waiverNotes(b, sharedFromIntent(review?.intent))) out.push(note, "");
@@ -307,6 +310,7 @@ export function resultText(r: OpResult): string {
     if (note) lines.push(`What the reviewer asked the agent to explain · ${note}`);
   }
   const fields: [string, string][] = [
+    ["rule", "rule"], ["suggested_lane", "suggested lane"],
     ["id", "request"], ["revision", "revision"], ["review_id", "review"], ["presentation_id", "presentation"],
     ["status", "status"], ["outcome", "outcome"], ["epoch", "epoch"], ["near_duplicate", "similar open request"],
     ["role", "role"], ["retry_after_s", "retry after (seconds)"],
@@ -318,8 +322,9 @@ export function resultText(r: OpResult): string {
   if (Array.isArray(r.changed) && r.changed.length) lines.push(`changed: ${r.changed.join(", ")}`);
   if (Array.isArray(r.mismatch) && r.mismatch.length) lines.push(`differs from authorization: ${r.mismatch.join(", ")}`);
   if (Array.isArray(r.failures)) {
-    for (const f of r.failures as { rule: string; message: string; waivable?: boolean }[]) {
-      lines.push(`${f.rule}: ${f.message}${f.waivable ? " You can waive this warning with a reason." : ""}`);
+    for (const f of r.failures as { rule: string; message: string; waivable?: boolean; suggested_lane?: string }[]) {
+      const lane = f.suggested_lane ? ` [suggested_lane: ${f.suggested_lane}]` : "";
+      lines.push(`${f.rule}: ${f.message}${lane}${f.waivable ? " You can waive this warning with a reason." : ""}`);
     }
   }
   return lines.join("\n");
