@@ -504,6 +504,9 @@ export function reviewHtml(review: BrowserReview, token: string, message?: strin
     } else {
       parts.push(...previewBlocks);
     }
+    if (b.request_intent) {
+      parts.push(`<p class="muted"><strong>Declared durable scope:</strong> ${escapeText(b.request_intent.replaceAll("_", " "))} (author declaration only; does not grant authority).</p>`);
+    }
     if (b.notes) parts.push(notice(b.notes));
     if (b.narrowing_reason) parts.push(notice("Why the action cannot be split: " + b.narrowing_reason));
     for (const explanation of waiverNotes(b, shared)) parts.push(notice(explanation));

@@ -10,7 +10,7 @@ import { formatGallery } from "../server/artifact-html.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { checkDocument, checkRequest, intentFailure, reviewRequestsHash, validReviewIntent } from "../core/check.js";
+import { checkDocument, checkDocumentAdvice, checkRequest, intentFailure, reviewRequestsHash, validReviewIntent } from "../core/check.js";
 import { transcriptRoots } from "../server/transcripts.js";
 import { DIALOG_PLATFORMS, mapDialogResponse, projectReviewToDialog, type DialogCardBinding, type DialogPlatform, type NativeDialogResponse } from "../core/native-dialog.js";
 import { pinRevisitTarget } from "../core/revisit.js";
@@ -23,7 +23,7 @@ import { EXIT, type Grant, type OpResult, type RequestBody } from "../core/types
 import { previousDecision, type HistoryReview } from "../core/review-history.js";
 import { DEFAULT_PORT, startServer } from "../server/http.js";
 import { createToken } from "../server/tokens.js";
-import { call, CliError, currentSession, readConfig, utpHome, writeConfig } from "./client.js";
+import { call, checkSessionDisabled, CliError, currentSession, readConfig, utpHome, writeConfig } from "./client.js";
 import { closeout } from "./closeout.js";
 import { closeoutHook } from "./closeout-hook.js";
 import { pickup, pickedUp, watchFlush } from "./pickup.js";
@@ -88,8 +88,8 @@ Changes     revise <id> <file>
 
 Exit codes: 0 done or answered, 10 still waiting, 11 stale, 12 cancelled, 13 expired,
 14 late conflict, 15 default claimed, 16 person answered first, 17 revoked,
-18 the answer lacks the provenance its action needs, 19 not allowed now,
-20 check failed, 21 clarification requested, 30 store busy, 31 lease epoch outdated, 32 can't reach the service,
+18 the answer lacks the provenance its action needs, 19 not allowed now (or P01 session disabled/invalid config),
+20 check failed (S34/S35 lane refusals are non-waivable and carry suggested_lane), 21 clarification requested, 30 store busy, 31 lease epoch outdated, 32 can't reach the service,
 40 not found, 1 anything else. The specification is docs/concept/lifecycle.md.
 `;
 
@@ -306,6 +306,8 @@ const SESSION_VERBS = new Set([
   "takeover", "revise", "cancel", "reverse",
 ]);
 
+const WRITE_DISABLED_VERBS = new Set(["ask", "decide", "stage", "flush", "revise", "follow-up"]);
+
 function warnMissingSession(verb: string): void {
   if (!SESSION_VERBS.has(verb)) return;
   if (currentSession().trim() !== "default") return;
@@ -322,12 +324,16 @@ async function main(argv: string[]): Promise<number> {
     process.stdout.write(HELP);
     return verb || flags.help ? EXIT.OK : EXIT.OTHER;
   }
-  warnMissingSession(verb);
-  const opId = flags["op-id"];
   const out = (r: OpResult, human?: string): number => {
     process.stdout.write(`${flags.json ? JSON.stringify(r, null, 2) : (human ?? resultText(r))}\n`);
     return r.code;
   };
+  if (WRITE_DISABLED_VERBS.has(verb)) {
+    const disabled = checkSessionDisabled();
+    if (disabled) return out(disabled);
+  }
+  warnMissingSession(verb);
+  const opId = flags["op-id"];
   const dataDir = flags.data ?? process.env.UTP_DATA ?? path.join(utpHome(), "data");
   const delivering = verb === "flush" || (verb === "stage" && flags.flush === true);
   if (flags.view !== undefined && !delivering) throw new CliError(EXIT.CHECK_FAILED, "Set --view on flush or stage --flush.");
@@ -362,8 +368,16 @@ async function main(argv: string[]): Promise<number> {
       return EXIT.OK;
     }
     case "closeout": {
-      const report = await closeout(readJson(rest[0], "completion report"), { keepNotices: flags["keep-notices"] === true });
-      return out(report, report.markdown as string | undefined);
+      const optOut = checkSessionDisabled();
+      const keepNotices = flags["keep-notices"] === true || optOut !== undefined;
+      const report = await closeout(readJson(rest[0], "completion report"), { keepNotices });
+      const extra = optOut && flags["keep-notices"] !== true
+        ? "\n\nQueued notices were kept undelivered because UTP card publishing is disabled for this session."
+        : "";
+      return out(
+        optOut && flags["keep-notices"] !== true ? { ...report, notices_kept_by_opt_out: true } : report,
+        report.markdown ? `${String(report.markdown)}${extra}` : undefined,
+      );
     }
     case "setup": {
       const plan = setupPlan(need(rest[0], "a platform"));
@@ -467,11 +481,15 @@ async function main(argv: string[]): Promise<number> {
       const body = readJson(rest[0], "request");
       const failures = checkDocument(body);
       if (failures.length) return out({ code: EXIT.CHECK_FAILED, failures });
+      const advice = checkDocumentAdvice(body);
       const batch = !Object.hasOwn(body, "kind") ? body.review as { requests: RequestBody[] } | undefined : undefined;
       const cards = batch?.requests ?? [body as unknown as RequestBody];
       const waivers = cards.flatMap((card, i) => (card.waivers ?? []).map(w => batch ? { request: i + 1, ...w } : w));
-      const notes = cards.flatMap((card, i) => waiverNotes(card).map(note => batch ? `Request ${i + 1}. ${note}` : note));
-      return out({ code: EXIT.OK, failures, ...(waivers.length ? { waivers } : {}) },
+      const notes = [
+        ...cards.flatMap((card, i) => waiverNotes(card).map(note => batch ? `Request ${i + 1}. ${note}` : note)),
+        ...advice.map((a) => `Advice (${a.rule}, suggested_lane: ${a.suggested_lane}): ${a.message}`),
+      ];
+      return out({ code: EXIT.OK, failures, ...(waivers.length ? { waivers } : {}), ...(advice.length ? { advice } : {}) },
         notes.length ? notes.join("\n") : "No problems found.");
     }
     case "consider":
@@ -500,15 +518,19 @@ async function main(argv: string[]): Promise<number> {
       const body = readJson(file, "request") as unknown as RequestBody;
       const failures = checkRequest(body);
       if (failures.length) return out({ code: EXIT.CHECK_FAILED, failures });
+      const advice = checkDocumentAdvice(body as unknown as Record<string, unknown>);
       const { project, root } = projectFor();
       const basis = fingerprints(root, body.basis?.files ?? []);
       const args = verb === "ask" ? { body, basis } : { id: need(rest[0], "a request id"), body, basis };
       const r = await call(verb, args, { project, opId });
-      if (r.code !== EXIT.OK || flags.json) return out(r);
-      return out(r, `${verb === "ask" ? "Queued" : "Revised to"} ${String(r.id)}@${String(r.revision)} in review ${String(r.review_id)}.`
+      const withAdvice = advice.length ? { ...r, advice } : r;
+      if (r.code !== EXIT.OK || flags.json) return out(withAdvice);
+      const adviceLines = advice.map((a) => `\nAdvice (${a.rule}, suggested_lane: ${a.suggested_lane}): ${a.message}`).join("");
+      return out(withAdvice, `${verb === "ask" ? "Queued" : "Revised to"} ${String(r.id)}@${String(r.revision)} in review ${String(r.review_id)}.`
         + (r.role === "observer" ? " An equivalent request was already open, so this session observes it and receives its answer." : "")
         + (r.near_duplicate ? ` A similar request is open: ${String(r.near_duplicate)}.` : "")
-        + " Run utp flush at a natural stopping point.");
+        + " Run utp flush at a natural stopping point."
+        + adviceLines);
     }
     case "stage": {
       const document = readJson(rest[0], "review batch");
@@ -517,6 +539,7 @@ async function main(argv: string[]): Promise<number> {
       }
       const failures = checkDocument(document, { strictDefaults: true });
       if (failures.length) return out({ code: EXIT.CHECK_FAILED, failures });
+      const advice = checkDocumentAdvice(document);
       const batch = document.review as { intent: unknown; requests: RequestBody[] };
       const { project, root } = projectFor();
       const allTags = [...new Set(batch.requests.flatMap(r => r.tags ?? []))];
@@ -561,10 +584,10 @@ async function main(argv: string[]): Promise<number> {
             ...(batchIntent.shared_evidence ? { evidence: batchIntent.shared_evidence } : {}) }
         : undefined;
       const queued: { id: string; revision: number; review_id: string }[] = [];
-      for (const [index, body] of batch.requests.entries()) {
-        const basis = fingerprints(root, body.basis?.files ?? []);
+      const prepared = batch.requests.map((body) => ({ body, basis: fingerprints(root, body.basis?.files ?? []) }));
+      for (const [index, entry] of prepared.entries()) {
         const cardOp = opId ? `${opId}:card-${index + 1}` : undefined;
-        const r = await call("ask", { body, basis, ...(shared ? { shared } : {}) }, { project, opId: cardOp });
+        const r = await call("ask", { body: entry.body, basis: entry.basis, ...(shared ? { shared } : {}) }, { project, opId: cardOp });
         if (r.code !== EXIT.OK) return out(r);
         queued.push({ id: String(r.id), revision: Number(r.revision), review_id: String(r.review_id) });
       }
@@ -574,10 +597,11 @@ async function main(argv: string[]): Promise<number> {
           `Staged ${queued.length} card${queued.length === 1 ? "" : "s"} in review ${String(reviewId)}.`,
           ...reversals.flatMap(p => p.reversals.map(rv => `Prior reversal of ${p.id}: ${rv.reason}`)),
           ...warnings.map(w => `Warning: ${w}`),
+          ...advice.map(a => `Advice (${a.rule}, suggested_lane: ${a.suggested_lane}): ${a.message}`),
           `Run utp flush ${String(reviewId)} --intent ${rest[0]} when ready.`,
         ];
         return out({ code: EXIT.OK, review_id: reviewId, items: queued.map(q => `${q.id}@${q.revision}`),
-          flushed: false, reversals, warnings }, lines.join("\n"));
+          flushed: false, reversals, warnings, ...(advice.length ? { advice } : {}) }, lines.join("\n"));
       }
       const flushArgs = { review: reviewId, view, intent: batch.intent, requests_hash: await draftHash(batch.requests, project) };
       const flushed = await call("flush", flushArgs, { project, opId: opId ? `${opId}:flush` : undefined });
